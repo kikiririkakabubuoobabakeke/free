@@ -62,13 +62,26 @@ export function VideoDiaryPage() {
     abortRef.current = abort;
     setError(null);
     try {
+      // 場面と音声は、片方だけ読めれば続ける（WebView によっては、動画の再生か音声の読み込みの一方ができない）
       setProgress({ stage: "frames" });
-      const probe = await extractFrames(file, { count: 1, maxSide: 64, signal: abort.signal });
-      const { duration, frames } = await extractFrames(file, { count: frameCount(probe.duration), maxSide: 1024, signal: abort.signal });
+      let duration = 0;
+      let frames: VideoFrame[] = [];
+      try {
+        const probe = await extractFrames(file, { count: 1, maxSide: 64, signal: abort.signal });
+        ({ duration, frames } = await extractFrames(file, { count: frameCount(probe.duration), maxSide: 1024, signal: abort.signal }));
+      } catch (e) {
+        if (abort.signal.aborted) return;
+        console.warn("場面を取り出せませんでした", e);
+      }
       setProgress({ stage: "audio" });
-      const samples = await decodeAudio(file);
+      const samples = await decodeAudio(file).catch((e: unknown) => {
+        console.warn("音声を読めませんでした", e);
+        return null;
+      });
       const audio = samples ? audioChunks(samples) : [];
       if (abort.signal.aborted) return;
+      if (!frames.length && !samples) throw new Error("この動画は読めない形式です");
+      if (!duration && samples) duration = samples.length / 16_000;
       const diary = await analysis.writeFromVideo(
         { day, duration, frames, audio },
         (step) => setProgress({ stage: "llm", step }),
@@ -80,7 +93,13 @@ export function VideoDiaryPage() {
       for (const f of pickPhotos(frames)) await repo.addAttachment(id, { mime: "image/jpeg", width: f.width, height: f.height, data: f.data });
       // 書いた日記にも、すぐタグを付けにいく
       analysis.analyzeNow(id);
-      toast(samples ? "動画から日記を書きました" : "音声を読めなかったので、映っているものから日記を書きました");
+      toast(
+        !samples
+          ? "音声を読めなかったので、映っているものから日記を書きました"
+          : !frames.length
+            ? "場面を読めなかったので、話した内容から日記を書きました"
+            : "動画から日記を書きました",
+      );
       go(`e/${id}`);
     } catch (e) {
       if (abort.signal.aborted) return;

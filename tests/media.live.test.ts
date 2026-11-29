@@ -80,6 +80,8 @@ describe.skipIf(!live)("本物のエンジンでの読み取り", () => {
     console.log(`[日記] ${diary.title}\n${diary.body}`);
     expect(diary.title.length).toBeGreaterThan(0);
     expect(/散歩|パン|川/.test(diary.body)).toBe(true);
+    // 本人が言っていない感想を足さない
+    expect(/嬉し|うれし|楽しか|気持ち(が|の)?(良|よ)/.test(diary.body)).toBe(false);
   }, 900_000);
 
   it("日記のタグ付け：一覧にあるタグから、合うものを選ぶ", async () => {

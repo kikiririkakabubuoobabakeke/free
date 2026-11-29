@@ -98,6 +98,7 @@ export function composeMessages(day: string, transcript: { start: number; text: 
       content: [
         "あなたは、本人が撮った動画をもとに、本人の日記を清書する係です。指定された形のJSONだけを返してください。",
         "- 書き起こしと場面のメモに無い出来事・気持ち・人物を作らないでください。",
+        "- 本人が言っていない感想（楽しかった・嬉しかった・気持ちよかった など）を足さないでください。",
         "- 評価・助言・説教はしないでください。",
       ].join("\n"),
     },
@@ -115,7 +116,7 @@ export function composeMessages(day: string, transcript: { start: number; text: 
         '"""',
         "",
         "この日に本人が書いた日記として清書してください。",
-        "body: 本人の一人称で、話した内容をもとに、出来事と気持ちを時間の流れに沿って書く。口調（です・ます／だ・である、一人称の呼び方）は話し方に合わせる。話し言葉の言いよどみや言い直しは整える。場面のメモは、話の内容を補う範囲でだけ使う。段落の間は改行。",
+        "body: 本人の一人称で、話した内容を時間の流れに沿って書く。話した言葉をできるだけそのまま使い、言いよどみや言い直しだけを整える。口調（です・ます／だ・である、一人称の呼び方）は話し方に合わせる。気持ちは本人が話したものだけを書く。場面のメモは、話の内容を補う範囲でだけ使う。段落の間は改行。",
         "title: 日記の題（20字以内）。",
       ].join("\n"),
     },
@@ -178,7 +179,7 @@ export async function writeVideoDiary(
 
   if (!transcript.length && !scenes) throw new LlmError("parse", "動画から、話し声も場面も読み取れませんでした");
   onStep({ step: "compose" });
-  const diary = validateDiary(await client.chatJson(composeMessages(material.day, transcript, scenes), DIARY_SCHEMA, { temperature: 0.4, signal }));
+  const diary = validateDiary(await client.chatJson(composeMessages(material.day, transcript, scenes), DIARY_SCHEMA, { temperature: 0.2, signal }));
   if (!diary.body) throw new LlmError("parse", "LLMの出力に、日記の本文が入っていませんでした");
   return { ...diary, transcript, scenes };
 }
