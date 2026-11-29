@@ -7,7 +7,7 @@ import { freshEntries } from "./Editor";
 import { setFilter, useFilter } from "./filter";
 import { dayOf, formatMonth, formatTime } from "./format";
 import { go } from "./router";
-import { getApp, useQuery, useSyncState } from "./store";
+import { getApp, useAnalysisState, useQuery, useSyncState } from "./store";
 import { TagChip } from "./TagPicker";
 import { tagTree } from "./tagTree";
 
@@ -21,7 +21,8 @@ export async function newEntry(): Promise<void> {
 }
 
 export function EntryList({ activeId }: { activeId: string | null }) {
-  const { repo } = getApp();
+  const { repo, analysis } = getApp();
+  useAnalysisState(); // 設定が変わったら「動画から」の出し入れをし直す
   const filter = useFilter();
   const [showTags, setShowTags] = useState(false);
   const [limit, setLimit] = useState(PAGE);
@@ -98,9 +99,16 @@ export function EntryList({ activeId }: { activeId: string | null }) {
         </div>
       )}
 
-      <button type="button" className="btn primary new-entry" onClick={() => void newEntry()}>
-        ＋ 新しい日記
-      </button>
+      <div className="new-row">
+        <button type="button" className="btn primary new-entry" onClick={() => void newEntry()}>
+          ＋ 新しい日記
+        </button>
+        {analysis.canUseVideo() && (
+          <button type="button" className="btn new-video" onClick={() => go("video")}>
+            動画から
+          </button>
+        )}
+      </div>
 
       <div className="entry-list">
         {entries !== undefined && entries.length === 0 && (

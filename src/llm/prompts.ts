@@ -47,11 +47,10 @@ const SYSTEM = [
 export const ENTRY_SCHEMA = {
   type: "object",
   properties: {
-    summary: { type: "string" },
+    tags: { type: "array", items: { type: "string" } },
+    new_tags: { type: "array", items: { type: "string" } },
     mood: { type: "integer", enum: [-2, -1, 0, 1, 2] },
     emotions: { type: "array", items: { type: "string", enum: [...EMOTIONS] } },
-    topics: { type: "array", items: { type: "string" } },
-    tag_ideas: { type: "array", items: { type: "string" } },
     plan_ideas: {
       type: "array",
       items: {
@@ -62,7 +61,7 @@ export const ENTRY_SCHEMA = {
       },
     },
   },
-  required: ["summary", "mood", "emotions", "topics", "tag_ideas", "plan_ideas"],
+  required: ["tags", "new_tags", "mood", "emotions", "plan_ideas"],
   additionalProperties: false,
 };
 
@@ -85,20 +84,22 @@ export function entryContent(source: AnalysisSource): string {
   return lines.join("\n");
 }
 
+/** タグの一覧で LLM に渡す数の上限 */
+const TAG_LIMIT = 300;
+
 export function entryMessages(source: AnalysisSource, existingTags: string[]): ChatMessage[] {
   const attached = source.tags.length ? source.tags.join("、") : "なし";
-  const known = existingTags.slice(0, 200).join("、") || "なし";
+  const known = existingTags.slice(0, TAG_LIMIT).join("、") || "なし";
   const user = [
     entryContent(source),
     `この日記に付いているタグ: ${attached}`,
-    `これまでに使ったタグ: ${known}`,
+    `タグの一覧: ${known}`,
     "",
     "次の項目を出してください。",
-    "summary: 日記の内容を40字以内の一文で。",
+    "tags: 「タグの一覧」の中から、この日記の内容にはっきり当てはまるものを、一覧に書かれているとおりの名前で多くて5つ。迷うものは入れない。既に付いているタグは入れない。当てはまるものが無ければ空の配列。",
+    "new_tags: 一覧のどれも当てはまらない大事な話題があるときだけ、新しいタグの名前を多くて2つ。名前は2〜8字程度の短い名詞（例: 散歩、読書、通院）。一覧にある名前や、その言い換えは入れない。無ければ空の配列。",
     "mood: 書き手の気分。-2=とても沈んでいる、-1=やや沈んでいる、0=どちらとも言えない、1=良い、2=とても良い。",
     `emotions: 日記に表れている感情を、次の中から多くて3つ: ${EMOTIONS.join("、")}`,
-    "topics: 日記の話題を表す短い名詞を多くて5つ。",
-    "tag_ideas: この日記に付けるとよさそうなタグを多くて3つ。できるだけ「これまでに使ったタグ」から選び、ぴったりのものが無いときだけ短い新しい名前にする。既に付いているタグは入れない。",
     "plan_ideas: 日記の日付より後にする予定・約束・やることが書かれていれば、多くて5つ。date は日記の日付を基準に「明日」「来週の火曜」などを YYYY-MM-DD に直したもの。time は時刻が書かれていれば HH:MM、無ければ空文字。title は20字以内。日付が決められないものは入れない。無ければ空の配列。",
   ].join("\n");
   return [
@@ -162,13 +163,19 @@ export function validateEntryAnalysis(
   // 既にあるタグと同じ名前（大文字小文字の違いも含む）は、既にある方の書き方にそろえる
   const known = new Map(ctx.existingTags.map((t) => [t.toLowerCase(), t]));
   const attached = new Set(ctx.attachedTags.map((t) => t.toLowerCase()));
-  // 既に付いているタグを除いてから、3つに絞る
+  const clean = (v: unknown) => (Array.isArray(v) ? v : []).map((t) => asString(t).replace(/^[#＃]/, "").trim()).filter(Boolean);
+  // tags は一覧にあるものだけ（一覧に無い名前を作ってきたら、新しいタグの候補として扱う）
+  const picked = clean(o.tags);
+  const tags = stringList(
+    picked.map((t) => known.get(t.toLowerCase())).filter((t): t is string => !!t && !attached.has(t.toLowerCase())),
+    { max: 5, maxLength: 40 },
+  );
+  const chosen = new Set(tags.map((t) => t.toLowerCase()));
   const tagIdeas = stringList(
-    (Array.isArray(o.tag_ideas) ? o.tag_ideas : [])
-      .map((t) => asString(t).replace(/^[#＃]/, "").trim())
+    [...clean(o.new_tags), ...picked.filter((t) => !known.has(t.toLowerCase()))]
       .map((t) => known.get(t.toLowerCase()) ?? t)
-      .filter((t) => t && !attached.has(t.toLowerCase())),
-    { max: 3, maxLength: 20 },
+      .filter((t) => !attached.has(t.toLowerCase()) && !chosen.has(t.toLowerCase())),
+    { max: 2, maxLength: 20 },
   );
 
   const plans: PlanIdea[] = [];
@@ -190,10 +197,11 @@ export function validateEntryAnalysis(
   }
 
   return {
-    summary: cut(asString(o.summary), 60),
+    summary: "",
     mood,
     emotions,
-    topics: stringList(o.topics, { max: 5, maxLength: 20 }),
+    topics: [],
+    tags,
     tag_ideas: tagIdeas,
     plan_ideas: plans,
   };

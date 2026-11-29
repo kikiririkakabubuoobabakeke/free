@@ -342,8 +342,18 @@ textarea.input {
   overflow-y: auto;
 }
 
-.new-entry {
+.new-row {
+  display: flex;
+  gap: 8px;
   margin: 4px 14px 10px;
+}
+
+.new-entry {
+  flex: 1;
+}
+
+.new-video {
+  flex: none;
 }
 
 .entry-list {
@@ -1916,10 +1926,16 @@ textarea.input {
   letter-spacing: 0.06em;
 }
 
-.analysis-summary {
-  color: var(--text);
-  font-size: 14.5px;
-  line-height: 1.7;
+.analysis-auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 13px;
+}
+
+.analysis-auto .hint {
+  font-size: 12px;
 }
 
 .analysis-facts {
@@ -1929,9 +1945,6 @@ textarea.input {
   gap: 4px 10px;
 }
 
-.analysis-facts .topics {
-  font-size: 12.5px;
-}
 
 .ideas {
   display: flex;
@@ -2110,4 +2123,58 @@ textarea.input {
 .path-hint {
   overflow-wrap: anywhere;
   font-size: 11.5px;
+}
+
+/* ---------------------------------------------------------------- 動画から書く */
+
+.video-card {
+  gap: 12px;
+}
+
+.video-file {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.video-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.video-progress {
+  align-items: center;
+  gap: 10px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid var(--line);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.video-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.video-model {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }

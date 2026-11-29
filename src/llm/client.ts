@@ -20,6 +20,10 @@ export interface LlmConfig {
   contextLength: number;
   /** builtin のとき、同じネットワークの他の端末からも使えるようにするか */
   share: boolean;
+  /** 一覧に無い新しいタグも、自動で作って付けるか（しないときは候補として出す） */
+  autoCreateTags: boolean;
+  /** 動画から日記を書くときのモデル（音声を読めるもの）。空なら既定のもの。 */
+  videoModel: string;
 }
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
@@ -29,6 +33,8 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   enabled: false,
   contextLength: 8192,
   share: false,
+  autoCreateTags: false,
+  videoModel: "",
 };
 
 export type ServerKind = "ollama" | "openai";
@@ -49,6 +55,11 @@ export class LlmError extends Error {
 export interface ChatMessage {
   role: "system" | "user";
   content: string;
+  /**
+   * 添える画像・音声（base64。JPEG / PNG / WAV）。Ollama の /api/chat にだけ渡せる。
+   * Ollama は中身の先頭の印（RIFF/WAVE など）で、画像か音声かを見分ける。
+   */
+  images?: string[];
 }
 
 const PROBE_TIMEOUT_MS = 6_000;
@@ -70,9 +81,13 @@ export class LlmClient {
     return url.replace(/\/v1$/, "");
   }
 
-  private async request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  private async request(path: string, init: RequestInit, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    // 呼び出し側がやめたときも止める
+    const onAbort = () => controller.abort();
+    if (outer?.aborted) controller.abort();
+    outer?.addEventListener("abort", onAbort);
     try {
       return await this.fetcher(`${this.base()}${path}`, {
         ...init,
@@ -81,10 +96,12 @@ export class LlmClient {
       });
     } catch (error) {
       if (error instanceof LlmError) throw error;
+      if (outer?.aborted) throw new LlmError("config", "やめました");
       if (controller.signal.aborted) throw new LlmError("timeout", "サーバーの応答が時間内にありませんでした");
       throw new LlmError("unreachable", `サーバーにつながりません（${describe(error)}）`);
     } finally {
       clearTimeout(timer);
+      outer?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -111,15 +128,39 @@ export class LlmClient {
   }
 
   /** schema の形の JSON を返させ、解釈したものを返す（中身はまだ検めていない） */
-  async chatJson(messages: ChatMessage[], schema: object, opts: { temperature?: number } = {}): Promise<unknown> {
+  async chatJson(
+    messages: ChatMessage[],
+    schema: object,
+    opts: { temperature?: number; signal?: AbortSignal } = {},
+  ): Promise<unknown> {
     if (!this.config.model.trim()) throw new LlmError("config", "モデルが選ばれていません");
     if (!this.kind) await this.probe();
     const temperature = opts.temperature ?? 0.3;
-    const text = this.kind === "ollama" ? await this.chatOllama(messages, schema, temperature) : await this.chatOpenAi(messages, schema, temperature);
+    if (this.kind !== "ollama" && messages.some((m) => m.images?.length)) {
+      throw new LlmError("config", "画像や音声を読ませるのは、Ollama のサーバーでだけできます");
+    }
+    const text =
+      this.kind === "ollama"
+        ? await this.chatOllama(messages, schema, temperature, opts.signal)
+        : await this.chatOpenAi(messages, schema, temperature);
     return parseJsonLoose(text);
   }
 
-  private async chatOllama(messages: ChatMessage[], schema: object, temperature: number): Promise<string> {
+  /** 決まった形を指定せず、文章で答えさせる（画像・音声を添えられる。Ollama のみ） */
+  async chatText(messages: ChatMessage[], opts: { temperature?: number; signal?: AbortSignal } = {}): Promise<string> {
+    if (!this.config.model.trim()) throw new LlmError("config", "モデルが選ばれていません");
+    if (!this.kind) await this.probe();
+    if (this.kind !== "ollama") throw new LlmError("config", "画像や音声を読ませるのは、Ollama のサーバーでだけできます");
+    const text = await this.chatOllama(messages, undefined, opts.temperature ?? 0.2, opts.signal);
+    return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  }
+
+  /** 使っているサーバーの種類（まだ調べていなければ null） */
+  serverKind(): ServerKind | null {
+    return this.kind;
+  }
+
+  private async chatOllama(messages: ChatMessage[], schema: object | undefined, temperature: number, signal?: AbortSignal): Promise<string> {
     const res = await this.request(
       "/api/chat",
       {
@@ -129,13 +170,14 @@ export class LlmClient {
           model: this.config.model,
           messages,
           stream: false,
-          format: schema,
+          ...(schema ? { format: schema } : {}),
           options: { temperature, num_ctx: this.config.contextLength },
           // 続けて何件も分析するので、その間はモデルを読み込んだままにしてもらう
           keep_alive: "10m",
         }),
       },
       GENERATE_TIMEOUT_MS,
+      signal,
     );
     if (!res.ok) throw new LlmError("http", `サーバーがエラーを返しました（${res.status}）${await errorText(res)}`);
     const body = (await res.json().catch(() => null)) as { message?: { content?: string } } | null;

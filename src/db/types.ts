@@ -73,26 +73,30 @@ export interface PlanIdea {
 
 /** 日記ごとの分析の中身（LLMの出力を検めたもの） */
 export interface AnalysisResult {
-  /** 一言のまとめ */
+  /** 一言のまとめ（今は作らない。前の版で作ったものが残っていることがある） */
   summary: string;
   /** 気分。-2（沈んでいる）〜 2（とても良い）。読み取れなければ null。 */
   mood: number | null;
   /** 感情（EMOTIONS の中から最大3つ） */
   emotions: string[];
-  /** 話題（短い名詞、最大5つ） */
+  /** 話題（今は作らない） */
   topics: string[];
-  /** 付けるとよさそうなタグの名前（最大3つ） */
+  /** 既にあるタグのうち、この日記に合うもの（自動で付ける。保存はしない） */
+  tags: string[];
+  /** 合うタグが無いときの、新しいタグの名前の候補（最大2つ） */
   tag_ideas: string[];
   /** 日記から読み取れた、これからの予定（最大5つ） */
   plan_ideas: PlanIdea[];
 }
 
-export interface Analysis extends AnalysisResult {
+export interface Analysis extends Omit<AnalysisResult, "tags"> {
   entry_id: string;
   model: string;
   analyzed_at: number;
   /** 「要らない」と外した候補（"tag:名前" / "plan:日付 時刻 題"） */
   dismissed: string[];
+  /** 分析で自動で付けたタグの名前 */
+  auto_tags: string[];
   /** 分析した後に日記が書き換えられていれば true */
   stale: boolean;
 }

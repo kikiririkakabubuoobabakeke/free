@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { BUILTIN_MODELS, sameModel } from "../llm/engine";
-import { DEFAULT_REMOTE_MODEL } from "../llm/controller";
+import { DEFAULT_REMOTE_MODEL, DEFAULT_VIDEO_MODEL, videoModelOf } from "../llm/controller";
 import { ConfirmButton } from "./bits";
 import { getApp, useAnalysisState } from "./store";
 
@@ -67,13 +67,18 @@ export function LlmSection() {
           disabled={mode === "remote" && !config.url}
           onChange={(e) => void analysis.setConfig({ enabled: e.target.checked })}
         />
-        <span>日記を分析する</span>
+        <span>日記にタグを自動で付ける</span>
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={config.autoCreateTags} onChange={(e) => void analysis.setConfig({ autoCreateTags: e.target.checked })} />
+        <span>一覧に無いタグも作って付ける</span>
       </label>
       <dl className="status">
         <dt>状態</dt>
         <dd>{status}</dd>
       </dl>
       {state.error && config.enabled && <p className="error">{state.error}</p>}
+      <VideoModelSettings />
       {state.configured && (
         <div className="row">
           <button type="button" className="btn ghost small" onClick={() => void analysis.run()}>
@@ -164,7 +169,7 @@ function BuiltinSettings() {
         </label>
       )}
 
-      {pull ? (
+      {pull && pull.model === model ? (
         <div className="pull">
           <div className="pull-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <span style={{ width: `${percent}%` }} />
@@ -182,7 +187,7 @@ function BuiltinSettings() {
         <div className="row">
           <span className="hint">{installed === null ? "" : installed ? "入っています" : "入っていません"}</span>
           {installed === false && (
-            <button type="button" className="btn primary small" onClick={() => void analysis.installModel()}>
+            <button type="button" className="btn primary small" disabled={!!pull} onClick={() => void analysis.installModel()}>
               モデルを入れる
             </button>
           )}
@@ -210,6 +215,70 @@ function BuiltinSettings() {
         <code className="path">{engine.lan_address ? `http://${engine.lan_address}:${engine.port}` : `ポート ${engine.port}`}</code>
       )}
       {engine?.models_dir && <p className="hint path-hint">{engine.models_dir}</p>}
+    </div>
+  );
+}
+
+/** 動画から日記を書くときのモデル。音声を読めるモデル（E2B / E4B）でないと、話した内容を読み取れない。 */
+function VideoModelSettings() {
+  const { analysis } = getApp();
+  const state = useAnalysisState();
+  const { config, pull, localModels, engine } = state;
+  const model = videoModelOf(config);
+  const [draft, setDraft] = useState<string | null>(null);
+  const builtin = config.mode === "builtin" && !!engine?.available;
+  const sameAsMain = sameModel(model, state.model);
+  const installed = localModels?.some((m) => sameModel(m, model)) ?? null;
+  const percent = pull && pull.total > 0 ? Math.floor((pull.completed / pull.total) * 100) : 0;
+  const commit = () => {
+    const name = (draft ?? model).trim();
+    setDraft(null);
+    const next = !name || name === DEFAULT_VIDEO_MODEL ? "" : name;
+    if (next !== config.videoModel) void analysis.setConfig({ videoModel: next });
+  };
+  return (
+    <div className="form video-model">
+      <label className="field">
+        <span className="field-label">動画用のモデル</span>
+        <input
+          className="input"
+          value={draft ?? model}
+          placeholder={DEFAULT_VIDEO_MODEL}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          disabled={!!pull}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) commit();
+          }}
+          onBlur={commit}
+        />
+      </label>
+      {builtin && !sameAsMain && (
+        pull && pull.model === model ? (
+          <div className="pull">
+            <div className="pull-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+              <span style={{ width: `${percent}%` }} />
+            </div>
+            <div className="row">
+              <span className="hint">{pull.total > 0 ? `${percent}%・${gb(pull.completed)} / ${gb(pull.total)}` : "準備中…"}</span>
+              <button type="button" className="btn ghost small" onClick={() => analysis.cancelInstall()}>
+                やめる
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="row">
+            <span className="hint">{installed === null ? "" : installed ? "入っています" : "入っていません"}</span>
+            {installed === false && (
+              <button type="button" className="btn primary small" disabled={!!pull} onClick={() => void analysis.installModel(model)}>
+                動画用のモデルを入れる
+              </button>
+            )}
+          </div>
+        )
+      )}
     </div>
   );
 }

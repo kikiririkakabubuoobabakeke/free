@@ -12,6 +12,8 @@ const config: LlmConfig = {
   enabled: true,
   contextLength: 8192,
   share: false,
+  autoCreateTags: false,
+  videoModel: "",
 };
 
 interface Call {
@@ -52,11 +54,10 @@ function fakeServer(kind: "ollama" | "openai", answer: (prompt: string, body: Re
 }
 
 const goodAnswer = {
-  summary: "川沿いを歩いて冬の気配を感じた日",
+  tags: ["散歩"],
+  new_tags: ["季節"],
   mood: 1,
   emotions: ["穏やか", "楽しさ"],
-  topics: ["散歩", "焼き芋"],
-  tag_ideas: ["散歩", "季節"],
   plan_ideas: [{ date: "2026-11-24", time: "15:00", title: "歯医者" }],
 };
 
@@ -108,11 +109,11 @@ describe("LLMの出力の検め", () => {
   it("範囲の外の値・知らない感情・長すぎる文字列・おかしな日付を捨てる", () => {
     const result = validateEntryAnalysis(
       {
-        summary: "  とても  長い  " + "あ".repeat(100),
+        summary: "まとめはもう使わない",
         mood: 7,
         emotions: ["楽しさ", "知らない感情", "楽しさ", "疲れ", "不安", "安心"],
-        topics: ["散歩", "", "あ".repeat(30), "散歩", 3],
-        tag_ideas: ["WORK", "#散歩", "新しいタグ", "四つ目", "五つ目"],
+        tags: ["WORK", "#散歩", "一覧に無いタグ", 3],
+        new_tags: ["新しいタグ", "散歩", "三つ目"],
         plan_ideas: [
           { date: "2026-11-24", time: "9:05", title: "歯医者" },
           { date: "2026-11-17", time: "", title: "過去の予定" },
@@ -124,18 +125,20 @@ describe("LLMの出力の検め", () => {
       },
       ctx,
     );
-    expect([...result.summary].length).toBeLessThanOrEqual(60);
-    expect(result.summary.startsWith("とても 長い")).toBe(true);
+    expect(result.summary).toBe("");
     expect(result.mood).toBe(2);
     expect(result.emotions).toEqual(["楽しさ", "疲れ", "不安"]);
-    expect(result.topics).toEqual(["散歩"]);
-    // 既にあるタグの書き方にそろえ、付いているタグ（Work）は外す
-    expect(result.tag_ideas).toEqual(["散歩", "新しいタグ", "四つ目"]);
+    // 付けるのは一覧にあるタグだけ。既にある方の書き方にそろえ、付いているタグ（Work）は外す
+    expect(result.tags).toEqual(["散歩"]);
+    // 新しい名前の候補は2つまで。一覧にある名前・付けるものと同じ名前は候補にしない
+    expect(result.tag_ideas).toEqual(["新しいタグ", "三つ目"]);
     expect(result.plan_ideas).toEqual([{ date: "2026-11-24", time: "09:05", title: "歯医者" }]);
   });
 
   it("形がまるで違っても、例外にせず空の結果にする", () => {
-    expect(validateEntryAnalysis(null, ctx)).toEqual({ summary: "", mood: null, emotions: [], topics: [], tag_ideas: [], plan_ideas: [] });
+    expect(validateEntryAnalysis(null, ctx)).toEqual({ summary: "", mood: null, emotions: [], topics: [], tags: [], tag_ideas: [], plan_ideas: [] });
+    // 一覧に無い名前を tags に入れてきたら、新しいタグの候補として扱う
+    expect(validateEntryAnalysis({ tags: ["料理"] }, ctx)).toMatchObject({ tags: [], tag_ideas: ["料理"] });
     expect(validateEntryAnalysis({ mood: "1" }, ctx).mood).toBe(1);
   });
 
@@ -174,13 +177,15 @@ describe("LLMの出力の検め", () => {
     expect(user).toContain("2026年11月18日（水）");
     expect(user).toContain("来週の火曜に歯医者。");
     expect(user).toContain("体調: 気分 = 4 / 5");
-    expect(user).toContain("これまでに使ったタグ: 外出、読書");
+    expect(user).toContain("タグの一覧: 外出、読書");
+    expect(user).not.toContain("summary");
   });
 });
 
 describe("日記の分析の流れ", () => {
-  it("書き終えてしばらくたった日記だけを分析し、結果は日記の最終更新を動かさない", async () => {
+  it("書き終えてしばらくたった日記だけを分析し、合うタグを自動で付ける。日記の最終更新は動かさない", async () => {
     const { repo } = await openTestDb();
+    await repo.findOrCreateTag("散歩");
     const id = await repo.createEntry("2026-11-18");
     await repo.updateEntry(id, { title: "散歩", body: "川沿いを歩いた。来週の火曜15時に歯医者。" });
     // 書いたばかりのものは、まだ待ちの列に出ない
@@ -195,9 +200,15 @@ describe("日記の分析の流れ", () => {
     expect(await analyzeEntry(repo, client, config.model, id)).toBe("analyzed");
 
     const analysis = (await repo.getAnalysis(id))!;
-    expect(analysis).toMatchObject({ summary: goodAnswer.summary, mood: 1, emotions: ["穏やか", "楽しさ"], stale: false, model: "gemma4:26b" });
+    expect(analysis).toMatchObject({ summary: "", mood: 1, emotions: ["穏やか", "楽しさ"], stale: false, model: "gemma4:26b" });
     expect(analysis.plan_ideas).toEqual(goodAnswer.plan_ideas);
-    expect((await repo.getEntry(id))!.edited_at).toBe(before.edited_at);
+    // 一覧にある「散歩」は自動で付き、一覧に無い「季節」は候補のまま（新しいタグは作らない）
+    const after = (await repo.getEntry(id))!;
+    expect(after.tags.map((t) => t.name)).toEqual(["散歩"]);
+    expect(analysis.auto_tags).toEqual(["散歩"]);
+    expect(analysis.tag_ideas).toEqual(["季節"]);
+    expect((await repo.listTags()).map((t) => t.name)).toEqual(["散歩"]);
+    expect(after.edited_at).toBe(before.edited_at);
     expect(await repo.analysisPending()).toBe(0);
     expect(await repo.analysisQueue({ settledBefore: Date.now() + 1, limit: 10 })).toEqual([]);
   });
@@ -264,9 +275,11 @@ describe("日記の分析の流れ", () => {
     await repo.updateEntry(id, { body: "大事な日" });
     await repo.setLocked(id, true);
     const before = (await repo.getEntry(id))!;
+    await repo.findOrCreateTag("散歩");
     await analyzeEntry(repo, new LlmClient(config, fakeServer("ollama", () => goodAnswer).fetcher), config.model, id);
+    // ロック中の日記には、タグも自動では付けない
     expect((await repo.getEntry(id))!).toEqual(before);
-    expect((await repo.getAnalysis(id))!.summary).toBe(goodAnswer.summary);
+    expect((await repo.getAnalysis(id))!).toMatchObject({ mood: 1, auto_tags: [] });
   });
 
   it("候補を外すと記録され、分析し直しても外したままになる", async () => {
@@ -287,13 +300,43 @@ describe("日記の分析の流れ", () => {
     expect((await repo.getAnalysis(id))!.dismissed).toEqual([]);
   });
 
-  it("出力にまとめが無ければ失敗として扱い、何も保存しない", async () => {
+  it("自分で外したタグは、分析し直しても自動では付け直さない", async () => {
+    const { repo } = await openTestDb();
+    const tag = (await repo.findOrCreateTag("散歩"))!;
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "本文" });
+    const client = new LlmClient(config, fakeServer("ollama", () => goodAnswer).fetcher);
+    await analyzeEntry(repo, client, config.model, id);
+    expect((await repo.getEntry(id))!.tags.map((t) => t.name)).toEqual(["散歩"]);
+    await repo.setTagLinked("entry", id, tag.id, false);
+    await new Promise((r) => setTimeout(r, 3));
+    await repo.updateEntry(id, { body: "本文を書き換えた" });
+    expect(await analyzeEntry(repo, client, config.model, id)).toBe("analyzed");
+    expect((await repo.getEntry(id))!.tags).toEqual([]);
+  });
+
+  it("設定で許せば、一覧に無いタグも作って付ける", async () => {
+    const { repo } = await openTestDb();
+    await repo.findOrCreateTag("散歩");
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "本文" });
+    const before = (await repo.getEntry(id))!;
+    const client = new LlmClient(config, fakeServer("ollama", () => goodAnswer).fetcher);
+    await analyzeEntry(repo, client, config.model, id, { createTags: true });
+    const after = (await repo.getEntry(id))!;
+    expect(after.tags.map((t) => t.name).sort()).toEqual(["季節", "散歩"]);
+    expect((await repo.getAnalysis(id))!.auto_tags.sort()).toEqual(["季節", "散歩"]);
+    expect(after.edited_at).toBe(before.edited_at);
+  });
+
+  it("出力の形がおかしくても、例外にせず空の分析として扱う", async () => {
     const { repo } = await openTestDb();
     const id = await repo.createEntry("2026-11-18");
     await repo.updateEntry(id, { body: "本文" });
-    const client = new LlmClient(config, fakeServer("ollama", () => ({ mood: 1 })).fetcher);
-    await expect(analyzeEntry(repo, client, config.model, id)).rejects.toMatchObject({ kind: "parse" });
-    expect(await repo.getAnalysis(id)).toBeNull();
+    const client = new LlmClient(config, fakeServer("ollama", () => ({ tags: "散歩" })).fetcher);
+    expect(await analyzeEntry(repo, client, config.model, id)).toBe("analyzed");
+    expect((await repo.getAnalysis(id))!).toMatchObject({ mood: null, auto_tags: [], tag_ideas: [] });
+    expect((await repo.getEntry(id))!.tags).toEqual([]);
   });
 });
 
@@ -301,9 +344,9 @@ describe("気分・感情の集計と、週の振り返り", () => {
   async function setup() {
     const { repo, db } = await openTestDb();
     const answers: Record<string, unknown> = {
-      楽しい: { ...goodAnswer, summary: "楽しい日", mood: 2, emotions: ["楽しさ", "わくわく"] },
-      疲れた: { ...goodAnswer, summary: "疲れた日", mood: -1, emotions: ["疲れ"] },
-      ふつう: { ...goodAnswer, summary: "ふつうの日", mood: 0, emotions: ["穏やか", "疲れ"] },
+      楽しい: { ...goodAnswer, mood: 2, emotions: ["楽しさ", "わくわく"] },
+      疲れた: { ...goodAnswer, mood: -1, emotions: ["疲れ"] },
+      ふつう: { ...goodAnswer, mood: 0, emotions: ["穏やか", "疲れ"] },
     };
     const server = fakeServer("ollama", (prompt) => {
       if (prompt.includes("期間:")) {
@@ -383,7 +426,7 @@ describe("気分・感情の集計と、週の振り返り", () => {
     const other = await openTestDb();
     await syncOnce(db, remote);
     await syncOnce(other.db, remote);
-    expect((await other.repo.getAnalysis(ids["楽しい"]))!).toMatchObject({ summary: "楽しい日", mood: 2, stale: false });
+    expect((await other.repo.getAnalysis(ids["楽しい"]))!).toMatchObject({ mood: 2, emotions: ["楽しさ", "わくわく"], stale: false });
     expect((await other.repo.getReview("2026-11-15"))!.stale).toBe(false);
     expect(await other.repo.analysisPending()).toBe(0);
   });

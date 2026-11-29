@@ -1,6 +1,7 @@
 import type { Repo } from "../db/repo";
 import { addDays, todayString, weekStart } from "../ui/days";
 import { analyzeEntry, makeReview, reviewDue } from "./analyzer";
+import { writeVideoDiary, type VideoDiary, type VideoMaterial, type VideoStep } from "./video";
 import { DEFAULT_LLM_CONFIG, LlmClient, LlmError, type Fetcher, type LlmConfig, type ServerKind } from "./client";
 import {
   defaultModel,
@@ -85,6 +86,14 @@ export function effectiveModel(config: LlmConfig, engine: EngineInfo | null): st
 
 /** ほかのPCのサーバーを使うときに、最初に入れておくモデル */
 export const DEFAULT_REMOTE_MODEL = "gemma4:26b-a4b-it-q4_K_M";
+/** 動画から日記を書くときの既定のモデル。音声を読めるのは E2B / E4B だけなので、どの PC でも E4B。 */
+export const DEFAULT_VIDEO_MODEL = "gemma4:e4b-it-q4_K_M";
+/** 動画を読ませるときの文脈の長さの下限（場面の画像を何枚も渡すため） */
+const VIDEO_CONTEXT = 16_384;
+
+export function videoModelOf(config: LlmConfig): string {
+  return config.videoModel.trim() || DEFAULT_VIDEO_MODEL;
+}
 
 function isConfigured(config: LlmConfig, engine: EngineInfo | null): boolean {
   if (!config.enabled) return false;
@@ -106,6 +115,8 @@ export class AnalysisController {
   private failures = new Map<string, number>();
   private wakeTimer: ReturnType<typeof setTimeout> | undefined;
   private pullAbort: AbortController | null = null;
+  /** 動画から日記を書いている間は、裏の分析を止めておく（同じエンジンで大きなモデルを2つ動かさない） */
+  private videoBusy = false;
 
   constructor(
     private readonly repo: Repo,
@@ -238,10 +249,9 @@ export class AnalysisController {
     }
   }
 
-  /** 同梱のエンジンに、いま選んでいるモデルを取ってくる */
-  async installModel(): Promise<void> {
+  /** 同梱のエンジンに、モデル（指定が無ければ、いま選んでいるもの）を取ってくる */
+  async installModel(model = this.state.model): Promise<void> {
     if (this.pullAbort) return;
-    const model = this.state.model;
     const abort = new AbortController();
     this.pullAbort = abort;
     this.set({ pull: { model, status: "", completed: 0, total: 0 }, error: null });
@@ -311,12 +321,46 @@ export class AnalysisController {
     this.set({ pending: await this.repo.analysisPending() });
   }
 
+  /** 動画から日記を書ける設定か（同梱のエンジンがあるか、ほかのPCのサーバーが入っている） */
+  canUseVideo(): boolean {
+    const { config, engine } = this.state;
+    return config.mode === "builtin" ? !!engine?.available : !!config.url.trim();
+  }
+
+  /**
+   * 動画の材料から日記を書く（保存はしない）。
+   * 動画用のモデルが入っていなければ、LlmError（kind: "config"）で知らせる。
+   */
+  async writeFromVideo(material: VideoMaterial, onStep: (s: VideoStep) => void, signal?: AbortSignal): Promise<VideoDiary> {
+    if (!this.canUseVideo()) throw new LlmError("config", "設定の「ローカルLLM」で、使うサーバーを決めてください");
+    this.videoBusy = true;
+    // 分析の途中なら、その1件が終わるのを待つ
+    while (this.running) await new Promise((r) => setTimeout(r, 300));
+    try {
+      const url = await this.serverUrl();
+      const model = videoModelOf(this.state.config);
+      const client = new LlmClient(
+        { ...this.state.config, url, model, contextLength: Math.max(this.state.config.contextLength, VIDEO_CONTEXT) },
+        await this.getFetcher(),
+      );
+      const server = await client.probe();
+      if (server.kind !== "ollama") throw new LlmError("config", "動画を読ませるのは、Ollama のサーバーでだけできます");
+      if (this.state.config.mode === "builtin") this.set({ localModels: server.models });
+      if (!server.models.some((m) => sameModel(m, model))) throw new LlmError("config", `動画用のモデル（${model}）が入っていません`);
+      return await writeVideoDiary(client, material, onStep, signal);
+    } finally {
+      this.videoBusy = false;
+      void this.run();
+    }
+  }
+
   /** 待ちの列を1件ずつ片付ける。同時には1つしか走らせない。 */
   async run(): Promise<void> {
     if (this.running) {
       this.again = true;
       return;
     }
+    if (this.videoBusy) return;
     if (!this.state.configured) {
       this.set({ phase: "off", current: null });
       return;
@@ -368,11 +412,11 @@ export class AnalysisController {
         }
       }
 
-      while ((entryId || reviewStart) && this.state.config.enabled) {
+      while ((entryId || reviewStart) && this.state.config.enabled && !this.videoBusy) {
         const key = entryId ?? `review:${reviewStart}`;
         this.set({ phase: "working", current: key });
         try {
-          if (entryId) await analyzeEntry(this.repo, client, model, entryId);
+          if (entryId) await analyzeEntry(this.repo, client, model, entryId, { createTags: this.state.config.autoCreateTags });
           else await makeReview(this.repo, client, model, reviewStart!);
           this.failures.delete(key);
         } catch (error) {

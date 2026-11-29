@@ -162,6 +162,10 @@ const MIGRATIONS: string[][] = [
       dirty INTEGER NOT NULL DEFAULT 1
     )`,
   ],
+  [
+    // 分析で自動で付けたタグの名前（日記の画面で「自動で付けた」と分かるように）
+    `ALTER TABLE analyses ADD COLUMN auto_tags TEXT NOT NULL DEFAULT '[]'`,
+  ],
 ];
 
 export async function migrate(db: Driver): Promise<void> {

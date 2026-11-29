@@ -47,8 +47,9 @@ export const TABLES: TableSpec[] = [
       "plan_ideas",
       "dismissed",
       "analyzed_at",
+      "auto_tags",
     ],
-    json: ["emotions", "topics", "tag_ideas", "plan_ideas", "dismissed"],
+    json: ["emotions", "topics", "tag_ideas", "plan_ideas", "dismissed", "auto_tags"],
   },
   {
     kind: "review",

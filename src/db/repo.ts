@@ -125,6 +125,7 @@ interface AnalysisRow {
   tag_ideas: string;
   plan_ideas: string;
   dismissed: string;
+  auto_tags: string;
   analyzed_at: number;
   stale: number;
 }
@@ -1035,6 +1036,43 @@ export class Repo {
     this.onChange();
   }
 
+  /**
+   * 分析で選ばれたタグを日記に付け、付けたタグの名前を返す。
+   * - ロック中・ゴミ箱の中の日記には付けない
+   * - 一度でも付け外しされたことのあるタグは付けない（自分で外したタグを付け直さない）
+   * - 付けても日記の「最終更新」が動かないよう、付与の時刻を日記のいまの最終更新の時刻にそろえる
+   * 無いタグの名前は、新しいタグとして作る。
+   */
+  autoTag(entryId: string, names: string[]): Promise<string[]> {
+    return this.exclusive(async () => {
+      const state = await this.entryState(entryId);
+      if (!state || state.locked || state.trashed_at !== null) return [];
+      const edited = await this.db.all<{ t: number }>(`SELECT ${EDITED_AT} AS t FROM entries e WHERE e.id = ? AND e.deleted = 0`, [
+        entryId,
+      ]);
+      if (!edited.length) return [];
+      const at = edited[0].t;
+      const attached: string[] = [];
+      for (const name of names) {
+        const tag = await this.findOrCreateTagNow(name);
+        if (!tag) continue;
+        const seen = await this.db.all(`SELECT 1 FROM tag_links WHERE id = ?`, [`entry:${entryId}:${tag.id}`]);
+        if (seen.length) continue;
+        await this.setLink("entry", entryId, tag.id, true, at);
+        attached.push(tag.name);
+      }
+      if (attached.length) {
+        const rows = await this.db.all<{ auto_tags: string }>(`SELECT auto_tags FROM analyses WHERE id = ? AND deleted = 0`, [entryId]);
+        if (rows.length) {
+          const all = [...new Set([...parseJson<string[]>(rows[0].auto_tags, []), ...attached])];
+          await this.db.run(`UPDATE analyses SET auto_tags = ?, updated_at = ?, dirty = 1 WHERE id = ?`, [JSON.stringify(all), now(), entryId]);
+        }
+        this.onChange();
+      }
+      return attached;
+    });
+  }
+
   /** 前に分析したときの中身の指紋（無ければ null） */
   async analysisHash(id: string): Promise<string | null> {
     const rows = await this.db.all<{ source_hash: string }>(
@@ -1056,7 +1094,7 @@ export class Repo {
   async getAnalysis(id: string): Promise<Analysis | null> {
     const rows = await this.db.all<AnalysisRow>(
       `SELECT a.id, a.model, a.summary, a.mood, a.emotions, a.topics, a.tag_ideas, a.plan_ideas, a.dismissed,
-              a.analyzed_at, (a.content_at < ${CONTENT_AT}) AS stale
+              a.auto_tags, a.analyzed_at, (a.content_at < ${CONTENT_AT}) AS stale
        FROM analyses a JOIN entries e ON e.id = a.id
        WHERE a.id = ? AND a.deleted = 0 AND e.deleted = 0`,
       [id],
@@ -1073,6 +1111,7 @@ export class Repo {
       tag_ideas: parseJson<string[]>(r.tag_ideas, []),
       plan_ideas: parseJson<PlanIdea[]>(r.plan_ideas, []),
       dismissed: parseJson<string[]>(r.dismissed, []),
+      auto_tags: parseJson<string[]>(r.auto_tags, []),
       analyzed_at: r.analyzed_at,
       stale: !!r.stale,
     };

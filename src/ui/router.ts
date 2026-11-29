@@ -8,7 +8,8 @@ export type Route =
   | { page: "trash" }
   | { page: "calendar" }
   | { page: "day"; date: string }
-  | { page: "settings" };
+  | { page: "settings" }
+  | { page: "video" };
 
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
@@ -19,6 +20,7 @@ function parse(hash: string): Route {
   if (parts[0] === "calendar") return { page: "calendar" };
   if (parts[0] === "day" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "")) return { page: "day", date: parts[1] };
   if (parts[0] === "settings") return { page: "settings" };
+  if (parts[0] === "video") return { page: "video" };
   return { page: "list" };
 }
 

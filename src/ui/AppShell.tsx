@@ -1,3 +1,4 @@
+import { VideoDiaryPage } from "./VideoDiaryPage";
 import { Toasts } from "./bits";
 import { DayPage } from "./DayPage";
 import { Editor } from "./Editor";
@@ -23,6 +24,7 @@ export function AppShell() {
         {route.page === "templates" && <TemplatesPage />}
         {route.page === "trash" && <TrashPage />}
         {route.page === "settings" && <SettingsPage />}
+        {route.page === "video" && <VideoDiaryPage />}
         {/* 広い画面では、一覧の横に総合ページを出す */}
         {route.page === "list" && <HomePage />}
         {route.page === "calendar" && <HomePage standalone />}

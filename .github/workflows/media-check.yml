@@ -1,0 +1,96 @@
+name: 動画の読み取りを本物のエンジンで確かめる
+
+# 同梱しているのと同じ版の Ollama と、動画用のモデル（Gemma 4 E4B）を動かし、
+# 話し声（WAV）の書き起こし・場面（JPEG）の読み取り・日記の清書・タグ付けが本当にできるかを、アプリと同じコードで確かめる。
+# モデルが大きい（約10GB）ので、頼み方や通信の部分を変えたときだけ動かす。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "src/llm/**"
+      - "src/video/**"
+      - "tests/media.live.test.ts"
+      - ".github/workflows/media-check.yml"
+
+concurrency:
+  group: media-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLLAMA_VERSION: v0.35.1
+  LIVE_MODEL: gemma4:e4b-it-q4_K_M
+
+jobs:
+  media:
+    name: 動画の読み取り（Gemma 4 E4B）
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: モデルを置く場所を空ける
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Ollama を取ってきて、公開されているハッシュ値と照らす
+        run: |
+          set -euo pipefail
+          base="https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sha256sum.txt" "$base/sha256sum.txt"
+          asset="$(grep -oE 'ollama-linux-amd64\.(tgz|tar\.zst)' "$RUNNER_TEMP/sha256sum.txt" | head -1)"
+          echo "配布物: $asset"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" "$base/$asset"
+          expected="$(grep -E "[ *](\./)?${asset}\$" "$RUNNER_TEMP/sha256sum.txt" | awk '{print $1}')"
+          actual="$(sha256sum < "$RUNNER_TEMP/$asset" | awk '{print $1}')"
+          [ "$expected" = "$actual" ] || { echo "::error::ハッシュ値が一致しません ($expected / $actual)"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ollama"
+          case "$asset" in
+            *.tar.zst) tar --zstd -xf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/ollama" ;;
+            *) tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/ollama" ;;
+          esac
+          rm "$RUNNER_TEMP/$asset"
+          ls "$RUNNER_TEMP/ollama"
+
+      - name: エンジンを起動し、モデルを取ってくる
+        run: |
+          set -euo pipefail
+          exe="$(find "$RUNNER_TEMP/ollama" -type f -name ollama -perm -u+x | head -1)"
+          OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$RUNNER_TEMP/models" OLLAMA_KEEP_ALIVE=30m \
+            nohup "$exe" serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -fs http://127.0.0.1:11434/api/version && break; sleep 1; done
+          echo
+          curl -fsS --max-time 3600 http://127.0.0.1:11434/api/pull -d "{\"model\":\"$LIVE_MODEL\",\"stream\":false}"
+          echo
+          curl -fsS http://127.0.0.1:11434/api/show -d "{\"model\":\"$LIVE_MODEL\"}" | jq '{capabilities, details}'
+
+      - name: 確かめる材料（日本語・英語の話し声、単色の画像）を作る
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg open-jtalk open-jtalk-mecab-naist-jdic hts-voice-nitech-jp-atr503-m001 > /dev/null
+          dir="$RUNNER_TEMP/media"
+          mkdir -p "$dir"
+          echo "今日は朝から川沿いを散歩しました。帰りにパン屋に寄って、焼きたてのパンを買いました。" \
+            | open_jtalk -x /var/lib/mecab/dic/open-jtalk/naist-jdic \
+                -m /usr/share/hts-voice/nitech-jp-atr503-m001/nitech_jp_atr503_m001.htsvoice -ow "$dir/ja-raw.wav"
+          espeak-ng -v en-us -s 140 -w "$dir/en-raw.wav" "Today I walked along the river, and on the way home I bought fresh bread at the bakery."
+          for l in ja en; do ffmpeg -loglevel error -y -i "$dir/$l-raw.wav" -ar 16000 -ac 1 -c:a pcm_s16le "$dir/$l.wav"; done
+          ffmpeg -loglevel error -y -f lavfi -i color=c=red:s=640x360 -frames:v 1 "$dir/red.jpg"
+          ffmpeg -loglevel error -y -f lavfi -i color=c=blue:s=640x360 -frames:v 1 "$dir/blue.jpg"
+          ls -la "$dir"
+
+      - run: npm ci
+
+      - name: アプリと同じコードで、読み取り・清書・タグ付けを確かめる
+        env:
+          OLLAMA_LIVE_URL: http://127.0.0.1:11434
+        run: LIVE_MEDIA_DIR="$RUNNER_TEMP/media" npx vitest run tests/media.live.test.ts --reporter=verbose --silent=false
+
+      - name: エンジンの出力
+        if: always()
+        run: tail -n 80 "$RUNNER_TEMP/ollama.log" || true

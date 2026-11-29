@@ -63,8 +63,12 @@ export function AnalysisPanel({ entry }: { entry: EntryDetail }) {
         (p) => !dismissed.has(planKey(p)) && !(plans ?? []).some((x) => x.date === p.date && x.title === p.title && x.time === p.time),
       );
 
+  // 自動で付けたタグのうち、いまも付いているもの
+  const autoTags = (analysis?.auto_tags ?? []).filter((t) => attached.has(t.toLowerCase()));
+  const hasFacts = !!analysis && (analysis.mood !== null || analysis.emotions.length > 0);
+
   // 見せるものが何も無ければ（中身の無い日記の分析など）、欄ごと出さない
-  if (!working && !waiting && !analysis?.summary && !tagIdeas.length && !planIdeas.length) return null;
+  if (!working && !waiting && !hasFacts && !autoTags.length && !tagIdeas.length && !planIdeas.length) return null;
 
   const addTag = async (name: string) => {
     const tag = await repo.findOrCreateTag(name);
@@ -93,19 +97,22 @@ export function AnalysisPanel({ entry }: { entry: EntryDetail }) {
         ) : null}
       </header>
 
-      {analysis && analysis.summary && (
-        <>
-          <p className="analysis-summary">{analysis.summary}</p>
-          <div className="analysis-facts">
-            {analysis.mood !== null && <MoodPill mood={analysis.mood} />}
-            {analysis.emotions.map((e) => (
-              <span key={e} className="emotion">
-                {e}
-              </span>
-            ))}
-            {analysis.topics.length > 0 && <span className="hint topics">{analysis.topics.join("・")}</span>}
-          </div>
-        </>
+      {autoTags.length > 0 && (
+        <p className="analysis-auto">
+          <span className="hint">自動で付けたタグ</span>
+          <span className="auto-tags">{autoTags.join("・")}</span>
+        </p>
+      )}
+
+      {analysis && hasFacts && (
+        <div className="analysis-facts">
+          {analysis.mood !== null && <MoodPill mood={analysis.mood} />}
+          {analysis.emotions.map((e) => (
+            <span key={e} className="emotion">
+              {e}
+            </span>
+          ))}
+        </div>
       )}
 
       {tagIdeas.length > 0 && (
