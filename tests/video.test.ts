@@ -21,6 +21,7 @@ const config: LlmConfig = {
   contextLength: 16384,
   share: false,
   autoCreateTags: false,
+  autoEvents: true,
   videoModel: "",
 };
 

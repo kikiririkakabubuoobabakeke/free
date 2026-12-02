@@ -27,6 +27,7 @@ const config: LlmConfig = {
   contextLength: 16384,
   share: false,
   autoCreateTags: false,
+  autoEvents: true,
   videoModel: "",
 };
 
@@ -101,5 +102,22 @@ describe.skipIf(!live)("本物のエンジンでの読み取り", () => {
     expect(result.tags).toContain("散歩");
     expect(result.tags).toContain("読書");
     expect(result.tags).not.toContain("通院");
+  }, 600_000);
+
+  it("その日にあった出来事：「今日バイトした…」から「バイト」を取り出し、差し入れのクッキーは入れない", async () => {
+    const source = {
+      id: "y",
+      day: "2026-12-02",
+      title: "",
+      body: "今日バイトした。大変だったけど田中さんの差し入れのクッキーが美味しかった。",
+      structures: [],
+      tags: [],
+      content_at: 1,
+    };
+    const raw = await client.chatJson(entryMessages(source, []), ENTRY_SCHEMA, { temperature: 0.2 });
+    const result = validateEntryAnalysis(raw, { day: source.day, existingTags: [], attachedTags: [] });
+    console.log(`[出来事] ${JSON.stringify(result.events)}`);
+    expect(result.events.map((e) => e.title)).toContain("バイト");
+    expect(result.events.some((e) => /クッキー|差し入れ/.test(e.title))).toBe(false);
   }, 600_000);
 });

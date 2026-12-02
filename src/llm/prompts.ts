@@ -1,5 +1,5 @@
 import type { AnalysisSource, WeekEntry } from "../db/repo";
-import { EMOTIONS, type AnalysisResult, type PlanIdea } from "../db/types";
+import { EMOTIONS, type AnalysisResult, type EventIdea, type PlanIdea } from "../db/types";
 import type { ChatMessage } from "./client";
 
 /**
@@ -51,6 +51,15 @@ export const ENTRY_SCHEMA = {
     new_tags: { type: "array", items: { type: "string" } },
     mood: { type: "integer", enum: [-2, -1, 0, 1, 2] },
     emotions: { type: "array", items: { type: "string", enum: [...EMOTIONS] } },
+    events: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { time: { type: "string" }, title: { type: "string" } },
+        required: ["time", "title"],
+        additionalProperties: false,
+      },
+    },
     plan_ideas: {
       type: "array",
       items: {
@@ -61,7 +70,7 @@ export const ENTRY_SCHEMA = {
       },
     },
   },
-  required: ["tags", "new_tags", "mood", "emotions", "plan_ideas"],
+  required: ["tags", "new_tags", "mood", "emotions", "events", "plan_ideas"],
   additionalProperties: false,
 };
 
@@ -100,6 +109,7 @@ export function entryMessages(source: AnalysisSource, existingTags: string[]): C
     "new_tags: 一覧のどれも当てはまらない大事な話題があるときだけ、新しいタグの名前を多くて2つ。名前は2〜8字程度の短い名詞（例: 散歩、読書、通院）。一覧にある名前や、その言い換えは入れない。無ければ空の配列。",
     "mood: 書き手の気分。-2=とても沈んでいる、-1=やや沈んでいる、0=どちらとも言えない、1=良い、2=とても良い。",
     `emotions: 日記に表れている感情を、次の中から多くて3つ: ${EMOTIONS.join("、")}`,
+    "events: 日記の日付の当日に書き手がした・あったことのうち、カレンダーに書いておくような用事や行事を多くて3つ（例: バイト、通院、飲み会、旅行、試験、デート）。title は10字以内の短い名詞（例: 「今日バイトした」→ バイト）。time は時刻が書かれていれば HH:MM、無ければ空文字。食べた物・気持ち・ちょっとした出来事は入れない。これからの予定は入れない。無ければ空の配列。",
     "plan_ideas: 日記の日付より後にする予定・約束・やることが書かれていれば、多くて5つ。date は日記の日付を基準に「明日」「来週の火曜」などを YYYY-MM-DD に直したもの。time は時刻が書かれていれば HH:MM、無ければ空文字。title は20字以内。日付が決められないものは入れない。無ければ空の配列。",
   ].join("\n");
   return [
@@ -196,11 +206,27 @@ export function validateEntryAnalysis(
     if (plans.length >= 5) break;
   }
 
+  const events: EventIdea[] = [];
+  const seenEvents = new Set<string>();
+  for (const item of Array.isArray(o.events) ? o.events : []) {
+    if (!item || typeof item !== "object") continue;
+    const e = item as Record<string, unknown>;
+    const title = asString(e.title).replace(/^[「『]|[」』]$/g, "");
+    const time = normalizeTime(e.time);
+    if (!title || [...title].length > 15 || time === null) continue;
+    const key = title.toLowerCase();
+    if (seenEvents.has(key)) continue;
+    seenEvents.add(key);
+    events.push({ time, title });
+    if (events.length >= 3) break;
+  }
+
   return {
     summary: "",
     mood,
     emotions,
     topics: [],
+    events,
     tags,
     tag_ideas: tagIdeas,
     plan_ideas: plans,

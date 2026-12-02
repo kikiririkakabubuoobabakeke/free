@@ -173,7 +173,8 @@ function Calendar(props: {
             const stat = stats?.get(day);
             const mood = props.moods?.get(day);
             const dayPlans = plansByDay.get(day) ?? [];
-            const open = dayPlans.filter((p) => !p.done);
+            // その日にあった出来事を先に、そのあとにまだ済んでいない予定
+            const open = [...dayPlans.filter((p) => p.kind === "event"), ...dayPlans.filter((p) => p.kind === "plan" && !p.done)];
             const d = Number(day.slice(8));
             return (
               <button
@@ -195,7 +196,7 @@ function Calendar(props: {
                 {open.length > 0 && (
                   <span className="cell-plans">
                     {open.slice(0, 2).map((p) => (
-                      <span key={p.id} className="cell-plan">
+                      <span key={p.id} className={`cell-plan${p.kind === "event" ? " event" : ""}`}>
                         {p.title || "予定"}
                       </span>
                     ))}
@@ -216,7 +217,7 @@ function Upcoming({ today }: { today: string }) {
   const { repo } = getApp();
   const until = addDays(today, UPCOMING_DAYS - 1);
   const plans = useQuery(() => repo.listPlans(today, until), [today, until]);
-  const open = (plans ?? []).filter((p) => !p.done);
+  const open = (plans ?? []).filter((p) => p.kind === "plan" && !p.done);
   if (!plans) return null;
 
   const groups: { day: string; items: Plan[] }[] = [];

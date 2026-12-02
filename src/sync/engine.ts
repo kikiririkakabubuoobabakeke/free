@@ -9,6 +9,8 @@ interface TableSpec {
   table: string;
   /** 同期する列。id / updated_at / deleted は全表共通なので含めない。 */
   cols: string[];
+  /** 前の版の端末から届いた行に、その列が無いときの値（あとから足した列のため） */
+  defaults?: Record<string, unknown>;
   /** 端末内ではJSON文字列、クラウドではJSONそのものとして持つ列 */
   json?: string[];
 }
@@ -31,7 +33,7 @@ export const TABLES: TableSpec[] = [
     cols: ["entry_id", "mime", "width", "height", "position", "created_at"],
   },
   { kind: "entry_meta", table: "entry_meta", cols: ["locked", "trashed_at"] },
-  { kind: "plan", table: "plans", cols: ["date", "time", "title", "done", "created_at"] },
+  { kind: "plan", table: "plans", cols: ["date", "time", "title", "done", "created_at", "kind"], defaults: { kind: "plan" } },
   {
     kind: "analysis",
     table: "analyses",
@@ -48,8 +50,10 @@ export const TABLES: TableSpec[] = [
       "dismissed",
       "analyzed_at",
       "auto_tags",
+      "auto_events",
     ],
-    json: ["emotions", "topics", "tag_ideas", "plan_ideas", "dismissed", "auto_tags"],
+    json: ["emotions", "topics", "tag_ideas", "plan_ideas", "dismissed", "auto_tags", "auto_events"],
+    defaults: { auto_tags: [], auto_events: [] },
   },
   {
     kind: "review",
@@ -168,7 +172,7 @@ async function applyRemote(db: Driver, record: RemoteRecord): Promise<boolean> {
 
   const values: Record<string, unknown> = {};
   for (const col of spec.cols) {
-    const v = record.data[col];
+    const v = record.data[col] ?? spec.defaults?.[col];
     values[col] = spec.json?.includes(col) ? JSON.stringify(v ?? null) : (v ?? null);
   }
   if (spec.kind === "structure") {

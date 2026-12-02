@@ -416,7 +416,7 @@ export class AnalysisController {
         const key = entryId ?? `review:${reviewStart}`;
         this.set({ phase: "working", current: key });
         try {
-          if (entryId) await analyzeEntry(this.repo, client, model, entryId, { createTags: this.state.config.autoCreateTags });
+          if (entryId) await analyzeEntry(this.repo, client, model, entryId, { createTags: this.state.config.autoCreateTags, addEvents: this.state.config.autoEvents });
           else await makeReview(this.repo, client, model, reviewStart!);
           this.failures.delete(key);
         } catch (error) {

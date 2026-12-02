@@ -13,6 +13,7 @@ const config: LlmConfig = {
   contextLength: 8192,
   share: false,
   autoCreateTags: false,
+  autoEvents: true,
   videoModel: "",
 };
 
@@ -58,7 +59,18 @@ const goodAnswer = {
   new_tags: ["季節"],
   mood: 1,
   emotions: ["穏やか", "楽しさ"],
+  events: [],
   plan_ideas: [{ date: "2026-11-24", time: "15:00", title: "歯医者" }],
+};
+
+/** 「今日バイトした…」のような日記への答え */
+const partTimeAnswer = {
+  tags: [],
+  new_tags: [],
+  mood: 1,
+  emotions: ["疲れ", "楽しさ"],
+  events: [{ time: "", title: "バイト" }],
+  plan_ideas: [],
 };
 
 describe("LLMのサーバーとのやりとり", () => {
@@ -136,7 +148,7 @@ describe("LLMの出力の検め", () => {
   });
 
   it("形がまるで違っても、例外にせず空の結果にする", () => {
-    expect(validateEntryAnalysis(null, ctx)).toEqual({ summary: "", mood: null, emotions: [], topics: [], tags: [], tag_ideas: [], plan_ideas: [] });
+    expect(validateEntryAnalysis(null, ctx)).toEqual({ summary: "", mood: null, emotions: [], topics: [], events: [], tags: [], tag_ideas: [], plan_ideas: [] });
     // 一覧に無い名前を tags に入れてきたら、新しいタグの候補として扱う
     expect(validateEntryAnalysis({ tags: ["料理"] }, ctx)).toMatchObject({ tags: [], tag_ideas: ["料理"] });
     expect(validateEntryAnalysis({ mood: "1" }, ctx).mood).toBe(1);
@@ -179,6 +191,129 @@ describe("LLMの出力の検め", () => {
     expect(user).toContain("体調: 気分 = 4 / 5");
     expect(user).toContain("タグの一覧: 外出、読書");
     expect(user).not.toContain("summary");
+  });
+});
+
+describe("その日にあった出来事", () => {
+  const ctx = { day: "2026-11-18", existingTags: [], attachedTags: [] };
+
+  it("出来事は3つまで。長すぎる題・おかしな時刻・重なりは捨てる", () => {
+    const result = validateEntryAnalysis(
+      {
+        events: [
+          { time: "", title: "「バイト」" },
+          { time: "9:00", title: "通院" },
+          { time: "", title: "バイト" },
+          { time: "25:00", title: "変な時刻" },
+          { time: "", title: "あ".repeat(16) },
+          { time: "", title: "飲み会" },
+          { time: "", title: "四つ目" },
+          "形が違う",
+        ],
+      },
+      ctx,
+    );
+    expect(result.events).toEqual([
+      { time: "", title: "バイト" },
+      { time: "09:00", title: "通院" },
+      { time: "", title: "飲み会" },
+    ]);
+  });
+
+  it("指示文で、当日にあった出来事を短い名詞で出すよう頼む", () => {
+    const user = entryMessages({ id: "x", day: "2026-11-18", title: "", body: "今日バイトした。", structures: [], tags: [], content_at: 1 }, [])[1].content;
+    expect(user).toContain("events:");
+    expect(user).toContain("「今日バイトした」→ バイト");
+  });
+
+  it("「今日バイトした」日記から、その日のカレンダーに「バイト」を入れる。日記の最終更新は動かない", async () => {
+    const { repo } = await openTestDb();
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "今日バイトした。大変だったけど田中さんの差し入れのクッキーが美味しかった。" });
+    const before = (await repo.getEntry(id))!;
+    const client = new LlmClient(config, fakeServer("ollama", () => partTimeAnswer).fetcher);
+    await analyzeEntry(repo, client, config.model, id);
+    const plans = await repo.listPlans("2026-11-18", "2026-11-18");
+    expect(plans).toMatchObject([{ date: "2026-11-18", title: "バイト", kind: "event", time: "" }]);
+    expect((await repo.getAnalysis(id))!.auto_events).toEqual([{ id: plans[0].id, title: "バイト", date: "2026-11-18" }]);
+    expect((await repo.getEntry(id))!.edited_at).toBe(before.edited_at);
+  });
+
+  it("消した出来事は入れ直さない。その日に同じ名前の予定があれば入れない", async () => {
+    const { repo } = await openTestDb();
+    const client = new LlmClient(config, fakeServer("ollama", () => partTimeAnswer).fetcher);
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "今日バイトした。" });
+    await analyzeEntry(repo, client, config.model, id);
+    const [ev] = await repo.listPlans("2026-11-18", "2026-11-18");
+    await repo.deletePlan(ev.id);
+    await new Promise((r) => setTimeout(r, 3));
+    await repo.updateEntry(id, { body: "今日バイトした。疲れた。" });
+    expect(await analyzeEntry(repo, client, config.model, id)).toBe("analyzed");
+    expect(await repo.listPlans("2026-11-18", "2026-11-18")).toEqual([]);
+
+    const other = await repo.createEntry("2026-11-19");
+    await repo.createPlan("2026-11-19", { title: "バイト", time: "17:00" });
+    await repo.updateEntry(other, { body: "今日もバイトした。" });
+    await analyzeEntry(repo, client, config.model, other);
+    expect(await repo.listPlans("2026-11-19", "2026-11-19")).toMatchObject([{ title: "バイト", kind: "plan", time: "17:00" }]);
+  });
+
+  it("日記の日付を直すと、入れた出来事も新しい日付へ移る（手で直した出来事はそのまま）", async () => {
+    const { repo } = await openTestDb();
+    const answer = { ...partTimeAnswer, events: [{ time: "", title: "バイト" }, { time: "", title: "飲み会" }] };
+    const client = new LlmClient(config, fakeServer("ollama", () => answer).fetcher);
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "今日はバイトのあと飲み会。" });
+    await analyzeEntry(repo, client, config.model, id);
+    const nomikai = (await repo.listPlans("2026-11-18", "2026-11-18")).find((p) => p.title === "飲み会")!;
+    await repo.updatePlan(nomikai.id, { title: "送別会" });
+    await new Promise((r) => setTimeout(r, 3));
+    await repo.updateEntry(id, { date: "2026-11-17" });
+    await analyzeEntry(repo, client, config.model, id);
+    expect((await repo.listPlans("2026-11-17", "2026-11-17")).map((p) => p.title)).toEqual(["バイト"]);
+    expect((await repo.listPlans("2026-11-18", "2026-11-18")).map((p) => p.title)).toEqual(["送別会"]);
+  });
+
+  it("設定で切れば、カレンダーに入れない", async () => {
+    const { repo } = await openTestDb();
+    const id = await repo.createEntry("2026-11-18");
+    await repo.updateEntry(id, { body: "今日バイトした。" });
+    await analyzeEntry(repo, new LlmClient(config, fakeServer("ollama", () => partTimeAnswer).fetcher), config.model, id, { addEvents: false });
+    expect(await repo.listPlans("2026-11-18", "2026-11-18")).toEqual([]);
+  });
+
+  it("前の版の端末から届いた、種類の無い予定や、自動の記録の無い分析も受け取れる", async () => {
+    const b = await openTestDb();
+    const remote = new FakeRemote();
+    const id = "e1";
+    await remote.push([
+      { kind: "plan", id: "p1", data: { date: "2026-11-18", time: "", title: "会議", done: false, created_at: 1 }, updated_at: 5, deleted: false },
+      { kind: "entry", id, data: { date: "2026-11-18", title: "", body: "本文", created_at: 1 }, updated_at: 5, deleted: false },
+      {
+        kind: "analysis",
+        id,
+        data: { source_hash: "", content_at: 1, model: "m", summary: "", mood: 1, emotions: [], topics: [], tag_ideas: [], plan_ideas: [], dismissed: [], analyzed_at: 1 },
+        updated_at: 5,
+        deleted: false,
+      },
+    ]);
+    await syncOnce(b.db, remote);
+    expect(await b.repo.listPlans("2026-11-18", "2026-11-18")).toMatchObject([{ title: "会議", kind: "plan" }]);
+    expect((await b.repo.getAnalysis(id))!).toMatchObject({ auto_tags: [], auto_events: [] });
+  });
+
+  it("出来事の種類も、他の端末に届く", async () => {
+    const a = await openTestDb();
+    const b = await openTestDb();
+    const id = await a.repo.createEntry("2026-11-18");
+    await a.repo.updateEntry(id, { body: "今日バイトした。" });
+    await analyzeEntry(a.repo, new LlmClient(config, fakeServer("ollama", () => partTimeAnswer).fetcher), config.model, id);
+    const remote = new FakeRemote();
+    await syncOnce(a.db, remote);
+    await syncOnce(b.db, remote);
+    expect(await b.repo.listPlans("2026-11-18", "2026-11-18")).toMatchObject([{ title: "バイト", kind: "event" }]);
+    expect((await b.repo.getAnalysis(id))!.auto_events).toHaveLength(1);
   });
 });
 

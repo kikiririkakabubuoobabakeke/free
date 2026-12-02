@@ -4,6 +4,8 @@ import {
   type Analysis,
   type AnalysisResult,
   type AttachmentMeta,
+  type AutoEvent,
+  type EventIdea,
   type PlanIdea,
   type Review,
   type DayStat,
@@ -126,6 +128,7 @@ interface AnalysisRow {
   plan_ideas: string;
   dismissed: string;
   auto_tags: string;
+  auto_events: string;
   analyzed_at: number;
   stale: number;
 }
@@ -885,12 +888,12 @@ export class Repo {
 
   // ---------------------------------------------------------------- 予定
 
-  async createPlan(date: string, plan: { time?: string; title?: string } = {}): Promise<string> {
+  async createPlan(date: string, plan: { time?: string; title?: string; kind?: Plan["kind"] } = {}): Promise<string> {
     const id = uid();
     const t = now();
     await this.db.run(
-      `INSERT INTO plans (id, date, time, title, done, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)`,
-      [id, date, plan.time ?? "", plan.title ?? "", t, t],
+      `INSERT INTO plans (id, date, time, title, done, kind, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
+      [id, date, plan.time ?? "", plan.title ?? "", plan.kind ?? "plan", t, t],
     );
     this.onChange();
     return id;
@@ -931,12 +934,12 @@ export class Repo {
 
   /** from〜to（両端を含む）の予定。日付、時刻（終日が先）、作った順。 */
   async listPlans(from: string, to: string): Promise<Plan[]> {
-    const rows = await this.db.all<Omit<Plan, "done"> & { done: number }>(
-      `SELECT id, date, time, title, done FROM plans
-       WHERE deleted = 0 AND date BETWEEN ? AND ? ORDER BY date, time, created_at`,
+    const rows = await this.db.all<Omit<Plan, "done" | "kind"> & { done: number; kind: string }>(
+      `SELECT id, date, time, title, done, kind FROM plans
+       WHERE deleted = 0 AND date BETWEEN ? AND ? ORDER BY date, kind = 'plan', time, created_at`,
       [from, to],
     );
-    return rows.map((r) => ({ ...r, done: !!r.done }));
+    return rows.map((r) => ({ ...r, done: !!r.done, kind: r.kind === "event" ? "event" : "plan" }));
   }
 
   // ---------------------------------------------------------------- ローカルLLMの分析
@@ -1073,6 +1076,58 @@ export class Repo {
     });
   }
 
+  /**
+   * 分析で読み取った「その日にあった出来事」を、日記の日付のカレンダーに入れる。入れた出来事を返す。
+   * - 同じ名前の出来事を前に入れたことがあれば、入れない（消したものを入れ直さない）
+   * - その日に同じ名前の予定・出来事があれば、入れない
+   * - 日記の日付が変わっていたら、前に入れた出来事（手で直していないもの）を新しい日付へ移す
+   * - ゴミ箱の中の日記からは入れない
+   */
+  autoEvents(entryId: string, day: string, events: EventIdea[]): Promise<AutoEvent[]> {
+    return this.exclusive(async () => {
+      const state = await this.entryState(entryId);
+      if (!state || state.trashed_at !== null) return [];
+      const rows = await this.db.all<{ auto_events: string }>(`SELECT auto_events FROM analyses WHERE id = ? AND deleted = 0`, [entryId]);
+      if (!rows.length) return [];
+      const key = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+      const recorded = parseJson<AutoEvent[]>(rows[0].auto_events, []);
+      let changed = false;
+      // 日記の日付が変わったら、前に入れた出来事を移す（題や日付を手で直したものはそのまま）
+      for (const ev of recorded) {
+        if (ev.date === day) continue;
+        const plan = await this.db.all<{ date: string; title: string }>(`SELECT date, title FROM plans WHERE id = ? AND deleted = 0`, [ev.id]);
+        if (!plan.length || plan[0].date !== ev.date || plan[0].title !== ev.title) continue;
+        await this.db.run(`UPDATE plans SET date = ?, updated_at = ?, dirty = 1 WHERE id = ?`, [day, now(), ev.id]);
+        ev.date = day;
+        changed = true;
+      }
+      const sameDay = await this.db.all<{ title: string }>(`SELECT title FROM plans WHERE deleted = 0 AND date = ?`, [day]);
+      const taken = new Set([...recorded.map((e) => key(e.title)), ...sameDay.map((p) => key(p.title))]);
+      const added: AutoEvent[] = [];
+      for (const ev of events) {
+        const title = ev.title.trim();
+        if (!title || taken.has(key(title))) continue;
+        taken.add(key(title));
+        const id = uid();
+        const t = now();
+        await this.db.run(
+          `INSERT INTO plans (id, date, time, title, done, kind, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 'event', ?, ?)`,
+          [id, day, ev.time, title, t, t],
+        );
+        added.push({ id, title, date: day });
+      }
+      if (added.length || changed) {
+        await this.db.run(`UPDATE analyses SET auto_events = ?, updated_at = ?, dirty = 1 WHERE id = ?`, [
+          JSON.stringify([...recorded, ...added]),
+          now(),
+          entryId,
+        ]);
+        this.onChange();
+      }
+      return added;
+    });
+  }
+
   /** 前に分析したときの中身の指紋（無ければ null） */
   async analysisHash(id: string): Promise<string | null> {
     const rows = await this.db.all<{ source_hash: string }>(
@@ -1094,7 +1149,7 @@ export class Repo {
   async getAnalysis(id: string): Promise<Analysis | null> {
     const rows = await this.db.all<AnalysisRow>(
       `SELECT a.id, a.model, a.summary, a.mood, a.emotions, a.topics, a.tag_ideas, a.plan_ideas, a.dismissed,
-              a.auto_tags, a.analyzed_at, (a.content_at < ${CONTENT_AT}) AS stale
+              a.auto_tags, a.auto_events, a.analyzed_at, (a.content_at < ${CONTENT_AT}) AS stale
        FROM analyses a JOIN entries e ON e.id = a.id
        WHERE a.id = ? AND a.deleted = 0 AND e.deleted = 0`,
       [id],
@@ -1112,6 +1167,7 @@ export class Repo {
       plan_ideas: parseJson<PlanIdea[]>(r.plan_ideas, []),
       dismissed: parseJson<string[]>(r.dismissed, []),
       auto_tags: parseJson<string[]>(r.auto_tags, []),
+      auto_events: parseJson<AutoEvent[]>(r.auto_events, []),
       analyzed_at: r.analyzed_at,
       stale: !!r.stale,
     };

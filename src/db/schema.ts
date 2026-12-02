@@ -166,6 +166,12 @@ const MIGRATIONS: string[][] = [
     // 分析で自動で付けたタグの名前（日記の画面で「自動で付けた」と分かるように）
     `ALTER TABLE analyses ADD COLUMN auto_tags TEXT NOT NULL DEFAULT '[]'`,
   ],
+  [
+    // 予定の種類。plan: これからの予定／event: その日にあった出来事（日記の分析から入れたものなど）
+    `ALTER TABLE plans ADD COLUMN kind TEXT NOT NULL DEFAULT 'plan'`,
+    // 分析でカレンダーに入れた出来事（[{ id, title, date }]）
+    `ALTER TABLE analyses ADD COLUMN auto_events TEXT NOT NULL DEFAULT '[]'`,
+  ],
 ];
 
 export async function migrate(db: Driver): Promise<void> {

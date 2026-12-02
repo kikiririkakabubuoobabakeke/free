@@ -22,6 +22,8 @@ export interface LlmConfig {
   share: boolean;
   /** 一覧に無い新しいタグも、自動で作って付けるか（しないときは候補として出す） */
   autoCreateTags: boolean;
+  /** 日記から読み取った、その日にあった出来事をカレンダーに入れるか */
+  autoEvents: boolean;
   /** 動画から日記を書くときのモデル（音声を読めるもの）。空なら既定のもの。 */
   videoModel: string;
 }
@@ -34,6 +36,7 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   contextLength: 8192,
   share: false,
   autoCreateTags: false,
+  autoEvents: true,
   videoModel: "",
 };
 

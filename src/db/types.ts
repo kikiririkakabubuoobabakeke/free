@@ -54,6 +54,23 @@ export interface Plan {
   time: string;
   title: string;
   done: boolean;
+  /** plan: これからの予定／event: その日にあった出来事 */
+  kind: "plan" | "event";
+}
+
+/** 日記から読み取った、その日にあった出来事 */
+export interface EventIdea {
+  /** "HH:MM"。時刻が書かれていなければ空文字。 */
+  time: string;
+  title: string;
+}
+
+/** 分析でカレンダーに入れた出来事 */
+export interface AutoEvent {
+  /** 入れた予定（plans）の id */
+  id: string;
+  title: string;
+  date: string;
 }
 
 /** カレンダーの1日分 */
@@ -87,9 +104,11 @@ export interface AnalysisResult {
   tag_ideas: string[];
   /** 日記から読み取れた、これからの予定（最大5つ） */
   plan_ideas: PlanIdea[];
+  /** 日記の日にあった出来事（カレンダーに自動で入れる。保存はしない） */
+  events: EventIdea[];
 }
 
-export interface Analysis extends Omit<AnalysisResult, "tags"> {
+export interface Analysis extends Omit<AnalysisResult, "tags" | "events"> {
   entry_id: string;
   model: string;
   analyzed_at: number;
@@ -97,6 +116,8 @@ export interface Analysis extends Omit<AnalysisResult, "tags"> {
   dismissed: string[];
   /** 分析で自動で付けたタグの名前 */
   auto_tags: string[];
+  /** 分析でカレンダーに入れた出来事 */
+  auto_events: AutoEvent[];
   /** 分析した後に日記が書き換えられていれば true */
   stale: boolean;
 }

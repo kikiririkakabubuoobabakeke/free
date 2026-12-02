@@ -42,7 +42,7 @@ export function DayPage({ date }: { date: string }) {
       </header>
 
       <section className="day-section">
-        <h2>予定</h2>
+        <h2>予定・出来事</h2>
         <ul className="plan-list">
           {(plans ?? []).map((p) => (
             <PlanRow key={p.id} plan={p} />
@@ -69,14 +69,20 @@ export function DayPage({ date }: { date: string }) {
 function PlanRow({ plan }: { plan: Plan }) {
   const { repo } = getApp();
   const [title, setTitle] = useDraft(plan.title, (v) => repo.updatePlan(plan.id, { title: v }));
+  const event = plan.kind === "event";
+  const noun = event ? "出来事" : "予定";
   return (
-    <li className={`plan${plan.done ? " done" : ""}`}>
-      <input
-        type="checkbox"
-        checked={plan.done}
-        aria-label="済み"
-        onChange={(e) => void repo.updatePlan(plan.id, { done: e.target.checked })}
-      />
+    <li className={`plan${plan.done ? " done" : ""}${event ? " event" : ""}`}>
+      {event ? (
+        <span className="plan-kind">出来事</span>
+      ) : (
+        <input
+          type="checkbox"
+          checked={plan.done}
+          aria-label="済み"
+          onChange={(e) => void repo.updatePlan(plan.id, { done: e.target.checked })}
+        />
+      )}
       <input
         type="time"
         className={`plan-time-input${plan.time ? "" : " empty"}`}
@@ -84,14 +90,14 @@ function PlanRow({ plan }: { plan: Plan }) {
         aria-label="時刻"
         onChange={(e) => void repo.updatePlan(plan.id, { time: e.target.value })}
       />
-      <input className="plan-title" value={title} aria-label="予定" onChange={(e) => setTitle(e.target.value)} />
+      <input className="plan-title" value={title} aria-label={noun} onChange={(e) => setTitle(e.target.value)} />
       <button
         type="button"
         className="btn ghost icon"
-        aria-label="この予定を消す"
+        aria-label={`この${noun}を消す`}
         onClick={async () => {
           await repo.deletePlan(plan.id);
-          toast("予定を消しました", { label: "元に戻す", run: () => void repo.restorePlan(plan.id) });
+          toast(`${noun}を消しました`, { label: "元に戻す", run: () => void repo.restorePlan(plan.id) });
         }}
       >
         ×

@@ -73,6 +73,10 @@ export function LlmSection() {
         <input type="checkbox" checked={config.autoCreateTags} onChange={(e) => void analysis.setConfig({ autoCreateTags: e.target.checked })} />
         <span>一覧に無いタグも作って付ける</span>
       </label>
+      <label className="check">
+        <input type="checkbox" checked={config.autoEvents} onChange={(e) => void analysis.setConfig({ autoEvents: e.target.checked })} />
+        <span>その日にあった出来事をカレンダーに入れる</span>
+      </label>
       <dl className="status">
         <dt>状態</dt>
         <dd>{status}</dd>

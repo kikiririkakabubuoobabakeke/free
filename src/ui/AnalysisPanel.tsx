@@ -45,6 +45,12 @@ export function AnalysisPanel({ entry }: { entry: EntryDetail }) {
     [ideaDates.join(",")],
   );
 
+  const eventDates = (analysis?.auto_events ?? []).map((e) => e.date).sort();
+  const eventPlans = useQuery(
+    () => (eventDates.length ? repo.listPlans(eventDates[0], eventDates[eventDates.length - 1]) : Promise.resolve([])),
+    [eventDates.join(",")],
+  );
+
   const configured = state.configured;
   const hasContent = !!(entry.title.trim() || entry.body.trim() || entry.structures.length);
   const trashed = entry.trashed_at !== null;
@@ -65,10 +71,12 @@ export function AnalysisPanel({ entry }: { entry: EntryDetail }) {
 
   // 自動で付けたタグのうち、いまも付いているもの
   const autoTags = (analysis?.auto_tags ?? []).filter((t) => attached.has(t.toLowerCase()));
+  // カレンダーに入れた出来事のうち、いまも残っているもの
+  const autoEvents = (analysis?.auto_events ?? []).filter((e) => (eventPlans ?? []).some((p) => p.id === e.id && p.date === e.date));
   const hasFacts = !!analysis && (analysis.mood !== null || analysis.emotions.length > 0);
 
   // 見せるものが何も無ければ（中身の無い日記の分析など）、欄ごと出さない
-  if (!working && !waiting && !hasFacts && !autoTags.length && !tagIdeas.length && !planIdeas.length) return null;
+  if (!working && !waiting && !hasFacts && !autoTags.length && !autoEvents.length && !tagIdeas.length && !planIdeas.length) return null;
 
   const addTag = async (name: string) => {
     const tag = await repo.findOrCreateTag(name);
@@ -101,6 +109,17 @@ export function AnalysisPanel({ entry }: { entry: EntryDetail }) {
         <p className="analysis-auto">
           <span className="hint">自動で付けたタグ</span>
           <span className="auto-tags">{autoTags.join("・")}</span>
+        </p>
+      )}
+
+      {autoEvents.length > 0 && (
+        <p className="analysis-auto">
+          <span className="hint">カレンダーに入れた出来事</span>
+          {autoEvents.map((e) => (
+            <button key={e.id} type="button" className="auto-event" onClick={() => go(`day/${e.date}`)}>
+              {e.title}
+            </button>
+          ))}
         </p>
       )}
 

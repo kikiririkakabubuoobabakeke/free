@@ -92,7 +92,7 @@ describe("予定", () => {
     await syncOnce(pc.db, remote);
     await syncOnce(phone.db, remote);
     expect(await phone.repo.listPlans("2026-11-20", "2026-11-20")).toEqual([
-      { id, date: "2026-11-20", time: "10:00", title: "会議", done: false },
+      { id, date: "2026-11-20", time: "10:00", title: "会議", done: false, kind: "plan" },
     ]);
     await phone.repo.updatePlan(id, { done: true });
     await syncOnce(phone.db, remote);

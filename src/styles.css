@@ -1494,6 +1494,15 @@ textarea.input {
   content: "";
 }
 
+/* その日にあった出来事は、点を付けずに太字で */
+.cell-plan.event {
+  font-weight: 600;
+}
+
+.cell-plan.event::before {
+  content: "";
+}
+
 .cell-dot {
   display: none;
   width: 5px;
@@ -2177,4 +2186,30 @@ textarea.input {
   margin-top: 4px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+/* ---------------------------------------------------------------- 出来事 */
+
+.plan-kind {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.plan.event .plan-title {
+  font-weight: 600;
+}
+
+.auto-event {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
