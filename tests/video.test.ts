@@ -213,3 +213,14 @@ describe("動画から日記を書く", () => {
     expect(composeMessages("2026-11-20", [], "")[1].content).toContain("（話し声なし）");
   });
 });
+
+describe("アプリの中での撮影", () => {
+  it("録画の形式は、MP4 を先に、使えなければ WebM を選ぶ", async () => {
+    const { pickMimeType } = await import("../src/ui/VideoRecorder");
+    expect(pickMimeType(() => true)).toBe("video/mp4;codecs=avc1,mp4a.40.2");
+    expect(pickMimeType((t) => t.startsWith("video/webm"))).toBe("video/webm;codecs=vp9,opus");
+    expect(pickMimeType((t) => t === "video/webm")).toBe("video/webm");
+    expect(pickMimeType(() => false)).toBe("");
+    expect(pickMimeType(() => { throw new Error("x"); })).toBe("");
+  });
+});

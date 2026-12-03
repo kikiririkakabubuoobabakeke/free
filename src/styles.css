@@ -2213,3 +2213,60 @@ textarea.input {
   font: inherit;
   cursor: pointer;
 }
+
+/* ---------------------------------------------------------------- 撮影 */
+
+.recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.recorder-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: #000000;
+  aspect-ratio: 16 / 9;
+}
+
+.recorder-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.recorder-view.mirrored {
+  transform: scaleX(-1);
+}
+
+.recorder-time {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: rgb(0 0 0 / 60%);
+  color: #ffffff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recorder-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: pulse 1s infinite alternate;
+}
+
+@media (max-width: 480px) {
+  .recorder-frame {
+    aspect-ratio: 3 / 4;
+  }
+}

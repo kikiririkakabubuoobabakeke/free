@@ -5,5 +5,10 @@
   <!-- macOS が「ローカルネットワーク上の機器へのアクセス」を確かめるときに出す説明。Tauri が生成する Info.plist に足される。 -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>同じネットワークにあるPCで動かしているLLMに、日記の分析を頼むために使います。</string>
+  <!-- アプリの中で動画日記を撮るときに、macOS がカメラ・マイクの許可を確かめるときに出す説明 -->
+  <key>NSCameraUsageDescription</key>
+  <string>動画日記を撮るために使います。</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>動画日記で話した声を録るために使います。</string>
 </dict>
 </plist>

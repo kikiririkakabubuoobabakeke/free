@@ -201,6 +201,10 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init
           npx tauri icon src-tauri/app-icon.png
+          # アプリの中で動画日記を撮るための、カメラとマイクの権限
+          manifest=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          perl -0pi -e 's|(\s*<application)|\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />$1|' "$manifest"
+          grep -c "android.permission.CAMERA\|android.permission.RECORD_AUDIO" "$manifest"
       - name: APKをビルド
         run: npx tauri android build --apk --target aarch64 --target armv7
       - name: APKに署名
@@ -251,6 +255,11 @@ jobs:
         run: |
           npx tauri ios init
           npx tauri icon src-tauri/app-icon.png
+          # アプリの中で動画日記を撮るときに、iOS が許可を確かめる画面に出す説明
+          plist="$(find src-tauri/gen/apple -name Info.plist -path '*_iOS/*' | head -1)"
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 動画日記を撮るために使います。" "$plist"
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 動画日記で話した声を録るために使います。" "$plist"
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$plist"
       - name: 署名なしでビルド
         run: |
           # 署名は入れる側（SideStore や AltStore）が自分のApple IDで行うので、ここでは付けない。

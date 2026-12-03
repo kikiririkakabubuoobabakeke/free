@@ -5,6 +5,7 @@ import type { VideoStep } from "../llm/video";
 import { audioChunks, decodeAudio, extractFrames, localDay, readCreationTime, type VideoFrame } from "../video/extract";
 import { PageHeader, toast } from "./bits";
 import { go } from "./router";
+import { canRecord, VideoRecorder } from "./VideoRecorder";
 import { getApp, useAnalysisState } from "./store";
 
 /** 場面を何枚取り出すか（5秒に1枚、4〜16枚） */
@@ -39,6 +40,7 @@ export function VideoDiaryPage() {
   const { repo, analysis } = getApp();
   const state = useAnalysisState();
   const [file, setFile] = useState<File | null>(null);
+  const [recording, setRecording] = useState(false);
   const [day, setDay] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<{ text: string; needsModel: boolean } | null>(null);
@@ -133,7 +135,18 @@ export function VideoDiaryPage() {
               e.target.value = "";
             }}
           />
-          {file ? (
+          {recording && (
+            <VideoRecorder
+              onDone={(recorded) => {
+                setRecording(false);
+                setError(null);
+                setFile(recorded);
+                setDay(localDay(new Date(recorded.lastModified)));
+              }}
+              onCancel={() => setRecording(false)}
+            />
+          )}
+          {recording ? null : file ? (
             <div className="video-file">
               <span className="video-name">{file.name}</span>
               <span className="hint">{(file.size / 1e6).toFixed(file.size >= 1e8 ? 0 : 1)}MB</span>
@@ -141,7 +154,7 @@ export function VideoDiaryPage() {
           ) : (
             <p className="hint">話した内容と映っているものから、その日の日記を書きます。</p>
           )}
-          {file && (
+          {file && !recording && (
             <label className="field">
               <span className="field-label">日付</span>
               <input className="input narrow" type="date" value={day} disabled={!!progress} onChange={(e) => setDay(e.target.value)} />
@@ -155,9 +168,14 @@ export function VideoDiaryPage() {
                 やめる
               </button>
             </div>
-          ) : (
+          ) : recording ? null : (
             <div className="row">
-              <button type="button" className={`btn${file ? "" : " primary"}`} onClick={() => inputRef.current?.click()}>
+              {canRecord() && (
+                <button type="button" className={`btn${file ? "" : " primary"}`} onClick={() => setRecording(true)}>
+                  {file ? "撮り直す" : "撮影する"}
+                </button>
+              )}
+              <button type="button" className="btn" onClick={() => inputRef.current?.click()}>
                 {file ? "選び直す" : "動画を選ぶ"}
               </button>
               {file && (
