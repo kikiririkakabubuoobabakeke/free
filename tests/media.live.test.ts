@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { LlmClient, type Fetcher, type LlmConfig } from "../src/llm/client";
 import { ENTRY_SCHEMA, entryMessages, validateEntryAnalysis } from "../src/llm/prompts";
 import { cleanTranscript, sceneMessages, transcribeMessages, writeVideoDiary } from "../src/llm/video";
+import { loadedModels, unloadModel } from "../src/llm/engine";
 
 const URL_ = process.env.OLLAMA_LIVE_URL ?? "";
 const DIR = process.env.LIVE_MEDIA_DIR ?? "";
@@ -40,7 +41,21 @@ const seconds = (name: string) => {
 };
 
 describe.skipIf(!live)("本物のエンジンでの読み取り", () => {
-  const client = new LlmClient(config, fetcher);
+  const client = new LlmClient(config, fetcher, "10m");
+
+  it("使い終わったモデルは、keep_alive: 0 でメモリから下ろせる", async () => {
+    await client.chatText([{ role: "user", content: "「はい」とだけ答えてください。" }], { temperature: 0 });
+    const before = await loadedModels(fetcher, URL_);
+    await unloadModel(fetcher, URL_, MODEL);
+    let after = await loadedModels(fetcher, URL_);
+    for (let i = 0; i < 20 && after.length; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      after = await loadedModels(fetcher, URL_);
+    }
+    console.log(`[メモリ] 下ろす前: ${before.join("、")} → 下ろした後: ${after.join("、") || "なし"}`);
+    expect(before.some((m) => m.startsWith("gemma4"))).toBe(true);
+    expect(after).toEqual([]);
+  }, 600_000);
 
   it("日本語の話し声（WAV）を、Ollama の images に入れて渡すと書き起こせる", async () => {
     const text = cleanTranscript(await client.chatText(transcribeMessages({ start: 0, end: seconds("ja.wav"), data: b64("ja.wav") }), { temperature: 0 }));

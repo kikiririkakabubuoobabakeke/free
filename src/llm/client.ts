@@ -75,6 +75,11 @@ export class LlmClient {
   constructor(
     private readonly config: LlmConfig,
     private readonly fetcher: Fetcher,
+    /**
+     * 答えた後、モデルをメモリに残しておく時間（Ollama の keep_alive）。続けて頼む間は残し、
+     * 使い終わったら呼ぶ側が unloadModel で下ろす。ほかのPCのサーバーでは、下ろさずにこの時間で自然に下りるのに任せる。
+     */
+    private readonly keepAlive = "2m",
   ) {}
 
   private base(): string {
@@ -175,8 +180,8 @@ export class LlmClient {
           stream: false,
           ...(schema ? { format: schema } : {}),
           options: { temperature, num_ctx: this.config.contextLength },
-          // 続けて何件も分析するので、その間はモデルを読み込んだままにしてもらう
-          keep_alive: "10m",
+          // 続けて何件も頼む間は、モデルを読み込んだままにしてもらう
+          keep_alive: this.keepAlive,
         }),
       },
       GENERATE_TIMEOUT_MS,

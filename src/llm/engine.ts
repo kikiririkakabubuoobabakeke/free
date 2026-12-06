@@ -169,6 +169,28 @@ export async function pullModel(
   if (!tracker.done) throw new Error("モデルの取得が途中で終わりました");
 }
 
+/** モデルをメモリから下ろす（ファイルは消さない）。失敗しても困らないので、例外は出さない。 */
+export async function unloadModel(fetcher: Fetcher, baseUrl: string, model: string): Promise<void> {
+  try {
+    await fetcher(`${baseUrl}/api/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, keep_alive: 0 }),
+      connectTimeout: 3000,
+    });
+  } catch {
+    // エンジンが止まっていれば、もともとメモリには無い
+  }
+}
+
+/** いまメモリに載っているモデル */
+export async function loadedModels(fetcher: Fetcher, baseUrl: string): Promise<string[]> {
+  const res = await fetcher(`${baseUrl}/api/ps`, { method: "GET", connectTimeout: 3000 });
+  if (!res.ok) return [];
+  const body = (await res.json().catch(() => ({}))) as { models?: { name?: string; model?: string }[] };
+  return (body.models ?? []).map((m) => m.name ?? m.model ?? "").filter(Boolean);
+}
+
 export async function deleteModel(fetcher: Fetcher, baseUrl: string, model: string): Promise<void> {
   const res = await fetcher(`${baseUrl}/api/delete`, {
     method: "DELETE",

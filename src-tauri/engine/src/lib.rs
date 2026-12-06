@@ -123,8 +123,8 @@ impl Engine {
             .current_dir(&engine_dir)
             .env("OLLAMA_HOST", format!("{host}:{}", config.port))
             .env("OLLAMA_MODELS", &config.models_dir)
-            // 続けて何件も分析する間はモデルを読み込んだままにし、使わなくなれば10分で手放す
-            .env("OLLAMA_KEEP_ALIVE", "10m")
+            // アプリが使い終わったモデルは自分で下ろす。下ろしそびれても、2分使わなければ手放す
+            .env("OLLAMA_KEEP_ALIVE", "2m")
             // 日記を外へ出さないよう、クラウドの機能は使わない
             .env("OLLAMA_NO_CLOUD", "1")
             .stdout(log.try_clone()?)

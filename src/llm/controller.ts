@@ -10,6 +10,7 @@ import {
   engineUrl,
   listLocalModels,
   pullModel,
+  unloadModel,
   RENAMED_MODELS,
   sameModel,
   startEngine,
@@ -117,6 +118,8 @@ export class AnalysisController {
   private pullAbort: AbortController | null = null;
   /** 動画から日記を書いている間は、裏の分析を止めておく（同じエンジンで大きなモデルを2つ動かさない） */
   private videoBusy = false;
+  /** 同梱のエンジンに載せたままのモデル（使い終わったら下ろす） */
+  private loaded = new Set<string>();
 
   constructor(
     private readonly repo: Repo,
@@ -342,15 +345,41 @@ export class AnalysisController {
       const client = new LlmClient(
         { ...this.state.config, url, model, contextLength: Math.max(this.state.config.contextLength, VIDEO_CONTEXT) },
         await this.getFetcher(),
+        this.keepAlive(),
       );
+      if (this.state.config.mode === "builtin") this.loaded.add(model);
       const server = await client.probe();
       if (server.kind !== "ollama") throw new LlmError("config", "動画を読ませるのは、Ollama のサーバーでだけできます");
       if (this.state.config.mode === "builtin") this.set({ localModels: server.models });
       if (!server.models.some((m) => sameModel(m, model))) throw new LlmError("config", `動画用のモデル（${model}）が入っていません`);
       return await writeVideoDiary(client, material, onStep, signal);
     } finally {
+      // 書き終えたら（やめたときも）、動画用のモデルをメモリから下ろす
+      await this.releaseModels();
       this.videoBusy = false;
       void this.run();
+    }
+  }
+
+  /** 続けて頼む間の keep_alive。同梱のエンジンでは使い終わりに自分で下ろすので長め、ほかのPCでは短め。 */
+  private keepAlive(): string {
+    return this.state.config.mode === "builtin" ? "10m" : "2m";
+  }
+
+  /** 同梱のエンジンに載せたモデルを、メモリから下ろす */
+  private async releaseModels(): Promise<void> {
+    if (!this.loaded.size || this.state.config.mode !== "builtin" || !this.state.engine?.available) {
+      this.loaded.clear();
+      return;
+    }
+    const models = [...this.loaded];
+    this.loaded.clear();
+    try {
+      const url = engineUrl(this.state.engine);
+      const fetcher = await this.getFetcher();
+      for (const m of models) await unloadModel(fetcher, url, m);
+    } catch {
+      // 下ろせなくても、エンジンが2分で手放す
     }
   }
 
@@ -400,7 +429,7 @@ export class AnalysisController {
 
       const url = await this.serverUrl();
       const model = this.state.model;
-      const client = new LlmClient({ ...this.state.config, url, model }, await this.getFetcher());
+      const client = new LlmClient({ ...this.state.config, url, model }, await this.getFetcher(), this.keepAlive());
       const server = await client.probe();
       this.set({ server, error: null });
       // 同梱のエンジンにモデルが入っていなければ、ここで待つ（勝手に大きなファイルを取ってこない）
@@ -415,6 +444,7 @@ export class AnalysisController {
       while ((entryId || reviewStart) && this.state.config.enabled && !this.videoBusy) {
         const key = entryId ?? `review:${reviewStart}`;
         this.set({ phase: "working", current: key });
+        if (this.state.config.mode === "builtin") this.loaded.add(model);
         try {
           if (entryId) await analyzeEntry(this.repo, client, model, entryId, { createTags: this.state.config.autoCreateTags, addEvents: this.state.config.autoEvents });
           else await makeReview(this.repo, client, model, reviewStart!);
@@ -434,6 +464,9 @@ export class AnalysisController {
       const unreachable = error instanceof LlmError && (error.kind === "unreachable" || error.kind === "timeout");
       this.set({ phase: unreachable ? "unreachable" : "error", current: null, error: message(error) });
     } finally {
+      // 続けて片付けるものが無ければ、使ったモデルをメモリから下ろす
+      // 動画を書く番を待たせているときも、分析のモデルは下ろしておく（大きなモデルを2つ載せない）
+      if (!this.again || this.videoBusy) await this.releaseModels();
       this.running = false;
       if (this.again) {
         this.again = false;
