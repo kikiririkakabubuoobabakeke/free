@@ -2270,3 +2270,38 @@ textarea.input {
     aspect-ratio: 3 / 4;
   }
 }
+
+/* ---------------------------------------------------------------- カメラ・マイクの許可と音 */
+
+/* 許可されていない・見つからないものを太字にして目立たせる */
+.status.access dd.access-denied,
+.status.access dd.access-missing {
+  font-weight: 600;
+}
+
+.mic-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.mic-label {
+  color: var(--muted);
+}
+
+.mic-bar {
+  position: relative;
+  overflow: hidden;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+}
+
+.mic-bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--text);
+  transition: width 0.1s linear;
+}
